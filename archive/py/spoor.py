@@ -11,7 +11,7 @@ F_ = ROOT + "cache/spoor.pkl"
 
 
 def rubber():
-    if not os.path.exists(F_) or os.path.getmtime(F_) < os.path.getmtime(ROOT + "py/held.py"):
+    if not os.path.exists(F_) or os.path.getmtime(F_) < os.path.getmtime(ROOT + "archive/py/held.py"):
         held.NA = True
         held.CATCH = []
         held.build(Set())

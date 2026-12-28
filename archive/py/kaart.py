@@ -35,7 +35,7 @@ ITEMS = [
     ),
     dict(
         key="adres",
-        text=os.environ.get("MOKUM_CARD_ADDRESS", ""),
+        text=os.environ.get("MOKUM_CARD_ADDRESS", "jack.here/mokum"),
         font="Arial-BoldMT",
         size=260,
         kern=0.025,

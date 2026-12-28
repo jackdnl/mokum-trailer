@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = (
     str(
-        Path(os.environ.get("MOKUM_ROOT", Path(__file__).resolve().parents[1]))
+        Path(os.environ.get("MOKUM_ROOT", Path(__file__).resolve().parents[2]))
         .expanduser()
         .resolve()
     )

@@ -4,3 +4,7 @@
 /dl/** -text
 /sets/** -text
 /engine/** -text
+/titel/** -text
+/geluid/** -text
+/extra/** -text
+/still-*.jpg -text

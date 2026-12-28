@@ -57,3 +57,27 @@ def take(name, n, cam, clips=(), sets=SETS, shutter=0.5, shut=1.0, **k):
     os.makedirs(ROOT + "takes", exist_ok=True)
     json.dump(d, open(f"{ROOT}takes/{name}.json", "w"))
     return d
+
+
+def render(name,frames,size='768x432',spp=12,passes=2,bounces=4,out=None,jobs=2,tl=100,first=None,cols=3,**k):
+    import cv2,tempfile,shutil,subprocess,shlex
+    d=f'{ROOT}out/take/{name}';os.makedirs(d,exist_ok=True);fr=list(frames);P=[]
+    for j in range(jobs):
+        q=fr[j::jobs]
+        if not q: continue
+        t=tempfile.mkdtemp(dir=d,prefix='.t');a=' '.join(f'--set {x}={y}' for x,y in dict(take=f'../takes/{name}.json',spp=spp,passes=passes,bounces=bounces,first=min(q),until=max(q)+1,**k).items())
+        cmd=[ROOT+'bloodshot/target/mokum_film','--stills',t,'--at',','.join(f'f{x}' for x in q),'--size',size,'--scale','1','--json',*shlex.split(a)]
+        with open(t+'/log','w') as log:
+            P.append((q,t,subprocess.Popen(['timeout',str(tl),*cmd],cwd=ROOT+'bloodshot',env=dict(os.environ,BLOODSHOT_TRACE='cpu'),stdout=log,stderr=subprocess.STDOUT)))
+    ims=[]
+    for q,t,p in P:
+        p.wait();import re;g=sorted((x for x in os.listdir(t) if x.endswith('.png')),key=lambda x:[int(y) for y in re.findall(r'\d+',x)])
+        if len(g)<len(q): print('take',name,'made',len(g),'of',len(q),'|',' '.join(l for l in open(t+'/log').read().splitlines() if 'swscaler' not in l)[-400:])
+        for x in g: n=int(''.join(c for c in x.split('_')[-1] if c.isdigit()) or 0) if False else None
+        for x,y in zip(q,g): os.replace(f'{t}/{y}',f'{d}/{x:04d}.png');ims.append(x)
+        shutil.rmtree(t)
+    ims=sorted(ims);v=[cv2.putText(cv2.imread(f'{d}/{x:04d}.png'),str(x),(6,18),0,.5,(255,255,255),1) for x in ims]
+    if v:
+        while len(v)%cols: v.append(np.zeros_like(v[0]))
+        cv2.imwrite(out or f'{ROOT}out/{name}.jpg',np.vstack([np.hstack(v[i:i+cols]) for i in range(0,len(v),cols)]),[1,90])
+    return ims

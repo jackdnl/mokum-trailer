@@ -2,3 +2,22 @@
 /proof-*/
 /cache/
 __pycache__/
+/out/
+/inputs-cache/
+/assets/
+/log/
+/views/
+/.venv/
+/mokum-*.mp4
+/sim/plons
+# Original binaries restored by tools/fetch.py
+/sets/*.mset
+/sets/lo/
+/sets/onder.hdr
+/sets/hoogte.npz
+/clips/vol/*.mset
+/dl/hdri/
+/dl/ph/
+/sim/fijn/
+/sim/romp.sdf
+/geluid/bron/

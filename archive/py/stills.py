@@ -72,3 +72,11 @@ still(
     "foto3", 200 + 90 / FPS, lambda t: zes(90, 2.6, 40.5), bake="dak", sets="s15"
 )  # half past six
 F3 = ("foto1", "foto2", "foto3")
+if __name__=='__main__':
+    import meet
+    for q in [x for x in sys.argv[1:] if '=' not in x] or F3:
+        t,c=state(q,0);b=meet.box(c,C0,t if t<50 else 3.);print(q,'sun %.2f %.2f'%meet.sun(c),'car x %.2f..%.2f y %.2f..%.2f'%b[:4],'heron',['%.2f'%x for u in(0,.95) for x in meet.pr(c,(HER if t<50 else ROOF)+UP*u)[:2]],'tower %.2f %.2f'%meet.pr(c,TOP)[:2],flush=True)
+        if TEST:
+            import ontruis
+            make(q,None);render(q,[0],k.get('size','768x432'),int(k['spp']),passes=1,bounces=5,jobs=1,tl=900);cv2.imwrite(f'{ROOT}views/{q}.jpg',ontruis.clean(cv2.imread(f'{ROOT}out/take/{q}/0000.png')),[1,93])
+        else: write(q,'vol/'+q,[(f'vol/{q}-000',0,1)]);make(q,piece=(0,1))

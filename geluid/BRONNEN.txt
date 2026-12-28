@@ -1,0 +1,104 @@
+Mokum, the trailer: makers of the sounds
+
+All recordings below were cut, filtered, slowed or layered. No maker endorses the film.
+The echoes (ruimte.*) were computed for the game from the width and height of real streets; they are no recordings.
+Music: "Half zeven", an original waltz written for this film, played on samples of
+VSCO 2 Community Edition (Versilian Studios), CC0 1.0, https://github.com/sgossner/VSCO-2-CE
+
+CC BY 3.0 (11)
+"meerkoet", Anton, https://freesound.org/s/7916/  (through the game sounds vogel.koet)
+"plons1", Anton, https://freesound.org/s/22035/  (through the game sounds water.plonsje)
+"plons2", Anton, https://freesound.org/s/22036/  (through the game sounds water.plonsje)
+"regen Straat2", Anton, https://freesound.org/s/19271/  (through the game sounds bed.regen.straat)
+"klokslagtwaalf", Charel Sytze, https://freesound.org/s/36604/  (through the game sounds klok.wester.uur)
+"Big Splash", darcydunes, https://freesound.org/s/273834/
+"claxon", han1, https://freesound.org/s/19026/  (through the game sounds auto.toeter)
+"BMW 114i E87 Engine Start Idle Off", Soundholder, https://freesound.org/s/425493/  (through the game sounds motor.uit)
+"Renault Master F3500 dCi135 Foley Horn Outside Mono", Soundholder, https://freesound.org/s/425848/  (through the game sounds auto.toeter)
+"Volkswagen Golf II 1.6 Diesel Exterior Brake Tyres Friction Medium Mono", Soundholder, https://freesound.org/s/425861/
+"1031 Amsterdam, Nederlands - Het IJ river", Vincent Duseigne, https://archive.org/details/aporee_43443_49481  (through the game sounds water.deining)
+
+CC BY 4.0 (36)
+"Bubbles 10mm", Benboncan, https://freesound.org/s/113700/
+"Large Splashes", CGEffex, https://freesound.org/s/98335/  (through the game sounds water.plons)
+"Splash", CGEffex, https://freesound.org/s/93079/  (through the game sounds water.plonsje)
+"Cloth heavy movement 2", CUDenverSound, https://freesound.org/s/486928/  (through the game sounds mens.kleren)
+"Bubbles cam", digifishmusic, https://freesound.org/s/68312/
+"20070224.coot.01", dobroide, https://freesound.org/s/31577/  (through the game sounds vogel.koet)
+"metal hard side hit with creak", Halleck, https://freesound.org/s/121659/
+"Metal fence hit long tail", jorickhoofd, https://freesound.org/s/160066/  (through the game sounds ding.paal)
+"Metal fence hit", jorickhoofd, https://freesound.org/s/160063/  (through the game sounds ding.paal)
+"Metal lamp post hit", jorickhoofd, https://freesound.org/s/160087/  (through the game sounds ding.paal)
+"City Channel NL 854AM 200624 0187", klankbeeld, https://freesound.org/s/626190/  (through the game sounds bed.gracht.dag)
+"bicycle ride clean", klankbeeld, https://freesound.org/s/191427/  (through the game sounds fiets.band.klinker.9, fiets.rammel)
+"breaking window 001 141113 0451", klankbeeld, https://freesound.org/s/254721/  (through the game sounds ding.ruit)
+"breaking window 002 141113 0451", klankbeeld, https://freesound.org/s/254993/  (through the game sounds ding.ruit)
+"breaking window 003 141113 0451", klankbeeld, https://freesound.org/s/255114/  (through the game sounds ding.ruit)
+"calm night city 9.28PM 210317 0272", klankbeeld, https://freesound.org/s/573769/  (through the game sounds bed.gracht.nacht)
+"city Channel NL 905AM 200624 0187", klankbeeld, https://freesound.org/s/626192/  (through the game sounds bed.gracht.dag)
+"inside car 50 km asphalt electric most 190710 0056", klankbeeld, https://freesound.org/s/477825/  (through the game sounds auto.binnen.klinker)
+"jackdaws crow between buildings 150906 0764", klankbeeld, https://freesound.org/s/546739/  (through the game sounds vogel.kauw)
+"waves underwater 140810 0358", klankbeeld, https://freesound.org/s/249551/  (through the game sounds water.onder)
+"benzpobruku", miastodzwiekow, https://freesound.org/s/78325/  (through the game sounds auto.binnen.rammel)
+"Fountain", pcaeldries, https://freesound.org/s/37209/  (through the game sounds water.fontein)
+"dinosaur1", reinsamba, https://freesound.org/s/15025/  (through the game sounds vogel.reiger)
+"EAVESTROUGH DRIP 20101001", sandyrb, https://freesound.org/s/106289/  (through the game sounds water.drup)
+"big wave splash", soundmary, https://freesound.org/s/196676/
+"Auton puskuria revitään irti / Car bumper, removing a bumper in a garage, metal creaking and cracking, a delayed sound, interior", YleArkisto, https://freesound.org/s/329503/
+"Ikkuna rikki, kivitys / Windows break, breaking glass, panes, throwing stones of a different size at windows, splinters tinkle", YleArkisto, https://freesound.org/s/320127/
+"Kolari, autokolari / Car crash, a car approaching, brakes, crash, metal banging, glass breaking, mix ", YleArkisto, https://freesound.org/s/270299/  (through the game sounds ding.botsing.zwaar)
+"Kolari, autokolari / Car crash, head-on collision, cars approaching, brakes, crash, metal banging, glass breaking, mix ", YleArkisto, https://freesound.org/s/270298/  (through the game sounds ding.botsing.zwaar)
+"Kolari, autokolari / Car crash, head-on collision, cars approaching, brakes, other car honks, crash, metal banging, glass breaking, mix ", YleArkisto, https://freesound.org/s/270297/
+"Kova sade kaupungissa / Heavy rain in the city", YleArkisto, https://freesound.org/s/248288/  (through the game sounds bed.regen.straat)
+"Loiskahdus, pulputus / Splash, bubbling, object, device, thrown to the water, splashing, sinking, bubbles", YleArkisto, https://freesound.org/s/364654/  (through the game sounds water.plons)
+"Naakka, naakkaparvi / Jackdaw, a small flock of jackdaws on a roof of a mill, some pigeons faintly in the bg (Corvus monedula)", YleArkisto, https://freesound.org/s/361174/  (through the game sounds vogel.kauw)
+"Pienet aallot rantaan, liplatus / Small waves on the shore, lapping", YleArkisto, https://freesound.org/s/249694/  (through the game sounds water.golfjes)
+"Polkupyörä, kello, pyöränkello / A bicycle, bell ringing, various rings", YleArkisto, https://freesound.org/s/265640/  (through the game sounds fiets.bel)
+"Soutuvene, liplatus venettä vasten / Rowing boat, wooden, small waves lapping against the boat, holding still on a lake when fishing, autumn", YleArkisto, https://freesound.org/s/361112/  (through the game sounds water.romp)
+
+CC0 1.0 (40)
+"Cloth Russells (High Quality)", ArrowheadProductions, https://freesound.org/s/546933/  (through the game sounds mens.kleren)
+"AE0090 Volvo 740 GLE handbrake turn 01", audible-edge, https://freesound.org/s/76804/
+"AE0092 Volvo 740 GLE handbrake turn 03", audible-edge, https://freesound.org/s/76806/
+"Big Splash", Bird_man, https://freesound.org/s/316744/  (through the game sounds water.plons)
+"bicycle crash 1", bouncyballblue, https://freesound.org/s/534159/  (through the game sounds fiets.val)
+"bicycle crash 5", bouncyballblue, https://freesound.org/s/534161/
+"Air bubbles underwater, recorded from surface, gurgle, released from a hollow pot", breiti, https://freesound.org/s/585259/
+"Passing Car (Wet road)", Breviceps, https://freesound.org/s/462862/  (through the game sounds auto.nat)
+"Herring Gull 2", Canardo55, https://freesound.org/s/538015/  (through the game sounds vogel.meeuw)
+"air over mic", cognito perceptu, https://freesound.org/s/20108/  (through the game sounds wind.oor)
+"Wind in Cottonwood Trees Utah WAV.mp3", Danjocross, https://freesound.org/s/579249/  (through the game sounds bed.iepen)
+"Spinning bicycle wheel", davidkyoku, https://freesound.org/s/157728/
+"Bashes and clangs various", dbspin, https://freesound.org/s/396688/
+"Old Truck Metal Squeaks-Creaks-Rattle-Impact High Hinge Squeak Rumble Door Close Heavy Impact", dilsun, https://freesound.org/s/508273/
+"Splash", egomassive, https://freesound.org/s/536740/
+"Squeaky Rattling Bike", EpicWizard, https://freesound.org/s/441256/  (through the game sounds fiets.rammel)
+"car wet street passby drive", EricsSoundschmiede, https://freesound.org/s/478042/  (through the game sounds auto.nat)
+"Metal Pole Hit", Ev-Dawg, https://freesound.org/s/336000/  (through the game sounds ding.paal)
+"Metal Railing Hit", Ev-Dawg, https://freesound.org/s/335999/  (through the game sounds ding.paal)
+"splash 2", genel, https://freesound.org/s/482952/
+"Bicycle Bell from BikeKitchen Augsburg 04", geraldfiebig, https://freesound.org/s/323124/  (through the game sounds fiets.bel)
+"Bicycle Bell from BikeKitchen Augsburg 06", geraldfiebig, https://freesound.org/s/323126/  (through the game sounds fiets.bel)
+"SFX Car Engine Inside RPMHigh", GiocoSound, https://freesound.org/s/401549/  (through the game sounds motor.binnen.85)
+"SFX Car Engine Outside RPMHigh", GiocoSound, https://freesound.org/s/401551/  (through the game sounds motor.auto.85)
+"SFX Car Engine Outside RPMMed", GiocoSound, https://freesound.org/s/401555/  (through the game sounds motor.auto.67)
+"dive mixdown", gyzhor, https://freesound.org/s/67882/
+"breaking glass", hifijohn, https://freesound.org/s/341070/
+"Dutch Bike Bells - Fietsbellen WAV 24Bit/48", HullMusic, https://freesound.org/s/534632/  (through the game sounds fiets.bel)
+"Stones Falling", iwanPlays, https://freesound.org/s/567251/
+"blinkers", j1987, https://freesound.org/s/94999/
+"Bicycle falling over with wheel spin, 6 takes", ninjaotter, https://freesound.org/s/423289/  (through the game sounds fiets.val)
+"Car Crash INT", PauliusI, https://freesound.org/s/346300/
+"BG SaSc Car Passes Cobble Street Road Medium Speed Berlin", Profispiesser, https://freesound.org/s/583292/  (through the game sounds auto.klinker.50)
+"FX SaSc Heavy Water Splashes Canalisation Manhole Cover Splashing Close", Profispiesser, https://freesound.org/s/583301/
+"Groaning Metal Hinge", sfstudios, https://freesound.org/s/380005/
+"Metal Impact Railing Hit Deep Reverb 1", Sheyvan, https://freesound.org/s/570008/
+"Silencyo RAIN NIGHT Village CloseUp Drips Gutter MSd", silencyo, https://freesound.org/s/81729/  (through the game sounds water.drup)
+"20131210 Simple bike bell ZoomH2nXY", Soundscape_Leuphana, https://freesound.org/s/210269/  (through the game sounds fiets.bel)
+"Windshield Hit 02", thefsoundman, https://freesound.org/s/118515/
+"Large Wings Flapping - Foley", tothrec2, https://freesound.org/s/596541/
+
+Public Domain Mark 1.0 (3)
+"Canal, Molenbeek-Saint-Jean, Bruxelles-Capitale, Belgique - Near the canal", Flavien Gillié, https://archive.org/details/aporee_71519_83432  (through the game sounds bed.gracht.dag)
+"Kuipersstraat 24-2, 1074 EL Amsterdam, Nederland - blackbird in kuiperstraat", gerrit.kalsbeek, https://archive.org/details/aporee_49155_56018  (through the game sounds bed.gracht.nacht)
+"Schiemond, Rotterdam, Nederland - Tussen wal en schip", Thijs Geritz, https://archive.org/details/aporee_35640_40913  (through the game sounds water.kade)

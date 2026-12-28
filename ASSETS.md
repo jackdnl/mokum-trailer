@@ -1,24 +1,33 @@
-# Original files and credits
+# Production files and credits
 
-[manifest.csv](manifest.csv) lists every scene reference in every published take. Paths are relative to the repository root. The player runs one directory lower, so `../sets/held.mset` in a take refers to `sets/held.mset` here. [SHA256SUMS](SHA256SUMS) covers all included scene data, takes and simulation files.
+The repository contains the player, renderer patch, scene and finishing scripts, camera data, Volvo source model, hero stills, title masks, rigid-body track and effects-only audio. The [release](https://github.com/jackdnl/mokum-trailer/releases/tag/assets-v1) holds the larger original files.
 
-## Supplied
+## Finding an asset
 
-| File | Origin |
+[manifest.csv](manifest.csv) maps each take to the exact file, package, byte count and SHA-256. The player runs one directory below the repository root. A reference such as `../sets/held.mset` resolves to `sets/held.mset`. [assets.json](assets.json) lists the contents of every release download. Each Zstandard file holds a single original scene file. The tar archives group related inputs. [SHA256SUMS](SHA256SUMS) covers original data in Git.
+
+| Path | Contents |
 | --- | --- |
-| `dl/glb/2d44c05d/a.glb` | [Volvo 740](https://sketchfab.com/3d-models/volvo-740-2d44c05d36424ceb96e6da7451df782d) by [Dennis Andersson (bigslavehd)](https://sketchfab.com/bigslavehd), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The original GLB contains the credit and licence. |
-| `clips/auto.mset` | The film's adaptation of the same Volvo, under the same attribution. Production changes include scale, wheel separation, paint, lamps, surface treatment and conversion to MSET. See [auto.py](archive/py/auto.py) and [volvo.py](archive/py/volvo.py). Keep the credit, source, licence and change history when sharing. |
-| `sets/lucht.hdr` | [Evening Road 01 (Pure Sky)](https://polyhaven.com/a/evening_road_01_puresky) by Sergej Majboroda, sky edit by Jarod Guest, [CC0](https://polyhaven.com/license). Production resized, oriented and warmed the sky and added a halo. The finished HDR is included as used. |
-| `sets/water.mset`, `clips/vol/golf-s09-000.mset` | Film-generated canal surface and ripple normals. See [watervlak.py](archive/py/watervlak.py), [rimpel.py](archive/py/rimpel.py) and [getij.py](archive/py/getij.py). |
-| `clips/vol/glas-s09.mset`, `clips/vol/glas-s09b.mset` | Film-generated headlight glass, bottles and fragments. The label is drawn in [fles.py](archive/py/fles.py#L44). |
-| `sim/lang*`, `takes/auto.json`, `takes/vol/*.json` | Production rigid-body inputs, names, tracks, water-drag and debris data, plus the original camera, light and layer instructions. See [crash.py](archive/py/crash.py) and [shots.py](archive/py/shots.py). |
+| `takes/vol/` | Full-resolution take definitions for both edits and the three still cameras |
+| `takes/klad/` | Production overrides for s05, s14 and s15, with the original lower-resolution city layers |
+| `takes/foto/` | The seven take files used for 4K photography |
+| `clips/vol/` | The car, animals, bikes, rail, water, lamp glass, bottles, feather detail, skid marks and breeze, split into the original frame ranges |
+| `sets/` | Street, houses, canal, bridge, boats, elms, underwater set, water surfaces, environments and alternate detail levels |
+| `assets/` | The game exports used to build the street, including city tiles, kit scans, landmark coordinates, animal animation and sound inputs |
+| `sim/lang*`, `sim/romp.sdf`, `sim/fijn/` | The crash track, collision hull, debris and 178 water solver snapshots |
+| `cache/` | Production bake inputs including wheel marks, leaf sprites, shell geometry and water normals |
+| `titel/` | Original title and caption masks, metrics and lettering settings |
+| `geluid/` | Original effects-only bounces, recording credits, input list and individual field recordings |
 
-## What a full replay needs
+## Picture
 
-Only restore missing layers if you already have authorised copies of the original exports. Copy the files marked `omitted` for the chosen take to the exact paths in the manifest, then run the same render command with `--complete`. That mode passes the original take straight to the player. There is no public download for the assembled game exports. A model download alone cannot reconstruct an animated scene file.
+* [Volvo 740](https://sketchfab.com/3d-models/volvo-740-2d44c05d36424ceb96e6da7451df782d) by [Dennis Andersson (bigslavehd)](https://sketchfab.com/bigslavehd), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The original GLB at `dl/glb/2d44c05d/a.glb` contains the credit and licence. The production adaptation changed scale, wheel separation, paint, lamps, exhaust, materials and animation, added crash deformation and converted the model to MSET. See [auto.py](archive/py/auto.py) and [volvo.py](archive/py/volvo.py).
+* Façade textures use [Kernregistratie Panoramabeelden](https://data.overheid.nl/dataset/jtwywakh0dstkg) by Gemeente Amsterdam, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game processed and projected municipal imagery onto house fronts. [gevel.py](archive/py/gevel.py) adds windows, frames and rooms.
+* [Evening Road 01 (Pure Sky)](https://polyhaven.com/a/evening_road_01_puresky) by Sergej Majboroda, sky edit by Jarod Guest, and [Mud Forest](https://polyhaven.com/a/mud_forest) by eye-candy.xyz, [CC0](https://polyhaven.com/license). Production oriented, resized and warmed the sky and added a halo. The canal floor uses the diffuse map and displacement scan. The [raw download hashes](downloads.sha256) and finished files are included.
+* [Georgia Bold Italic](https://learn.microsoft.com/typography/font-list/georgia) and [Arial Bold](https://learn.microsoft.com/typography/font-list/arial) supplied the lettering. The film reads the supplied masks without needing the font binaries. [letters.swift](archive/mac/letters.swift) is the original CoreText rasterizer.
 
-* **Volvo study.** Requires `sets/held.mset`, `sets/lo/stad.mset` and `sets/lo/west.mset` for the full surroundings.
-* **Impact.** Both angles require the eight city sets in the manifest. Each also needs its own main clip, `clips/vol/s09-000.mset` or `clips/vol/s09b-000.mset`. These contain the vehicle together with game geometry and textures, including bicycles. They are withheld intact. No mesh was extracted from them.
-* **City and animals.** The original bake reads the game's `assets/pakken/` tiles, façades and scans, `assets/atlas.json`, `assets/bakens.json` and `assets/dieren/beweging.{json,bin}`. The [municipal panorama catalogue](https://data.overheid.nl/dataset/jtwywakh0dstkg) covers source imagery from Gemeente Amsterdam ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The [panorama API](https://api.data.amsterdam.nl/panorama/panoramas/) supplies imagery alone. Rights to the assembled city, kits, texture atlases, animals and recorded motion were not established for redistribution.
-* **Sky and canal bed.** To inspect the raw sources, obtain the 4K HDR from the sky link above as `dl/hdri/evening_road_01_puresky_4k.hdr`. [Mud Forest](https://polyhaven.com/a/mud_forest) by eye-candy.xyz ([CC0](https://polyhaven.com/license)) supplied the diffuse JPEG and 16-bit displacement PNG for [bodem.py](archive/py/bodem.py). Use `dl/ph/mud_forest/diff.jpg` and `dl/ph/mud_forest/disp.png`. Check [the original download hashes](downloads.sha256) before using them. The underwater environment, simulation caches and assembled underwater passes are excluded.
-* **Finishing.** The title used licensed [Georgia Bold Italic](https://learn.microsoft.com/typography/font-list/georgia) and [Arial Bold](https://learn.microsoft.com/typography/font-list/arial). The font files, masks and audio are outside the playback example. There are no recordings, samples, music or mixes here.
+## Sound
+
+The two `alleen-geluid` WAVs are the original 48 kHz stereo effects exports. [BRONNEN.txt](geluid/BRONNEN.txt) records the source links, contributors, changes and licence for each recording. The music credit describes the original film. The composition, instrumental samples, music stems, combined masters and scored videos are excluded.
+
+Preserve applicable credits, licence links and change notices when reusing third-party material. Bloodshot's [MIT notice](engine/LICENSE) applies to Bloodshot. The asset-specific terms above apply to their respective files. No blanket licence is granted for the remaining original work.

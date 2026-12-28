@@ -1007,3 +1007,4 @@ if __name__ == "__main__":
     at = [int(x) for x in k["at"].split(",")] if "at" in k else None
     for q in sys.argv[1].split(","):
         make(q, at)
+        if at: print(render(q,sorted({min(x,SH[q]['n']-1) for x in at}),k.get('size','768x432'),int(k.get('spp','10')),passes=1,bounces=int(k.get('bounces','4')),jobs=int(k.get('jobs','1')),tl=int(k.get('tl','110')),out=k.get('out'),cols=int(k.get('cols','2'))))
