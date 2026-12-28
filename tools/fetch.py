@@ -11,7 +11,8 @@ from pathlib import Path
 
 from production import ROOT, TAKES, CUTS, files, read
 
-URL = 'https://github.com/jackdnl/mokum-trailer/releases/download/assets-v1/'
+URL = 'https://github.com/jackdnl/mokum-trailer/releases/download/'
+SOUND = ('score', 'mix', 'stems', 'samples', 'masters')
 CACHE = ROOT / 'inputs-cache'
 
 
@@ -40,7 +41,10 @@ def install(archive, todo):
             out.unlink()
             del todo[key]
 
-        if archive.suffix == '.zst':
+        if archive.suffix in ('.wav', '.mp4'):
+            with archive.open('rb') as stream:
+                save(next(iter(todo)), stream)
+        elif archive.suffix == '.zst':
             with subprocess.Popen(['zstd', '-qdc', archive], stdout=subprocess.PIPE) as dec:
                 save(next(iter(todo)), dec.stdout)
                 if dec.wait():
@@ -57,7 +61,7 @@ def install(archive, todo):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('selection', choices=sorted([*TAKES, *CUTS, 'all', 'sources',
+    parser.add_argument('selection', choices=sorted([*TAKES, *CUTS, *SOUND, 'audio', 'all', 'sources',
                                                     'city', 'water', 'foley', 'bake']))
     parser.add_argument('--frame', type=int)
     parser.add_argument('--check', action='store_true', help='verify local files offline')
@@ -71,6 +75,7 @@ def main():
     for shot in CUTS.get(key, [key] if key in TAKES else []):
         wanted.update(files(read(shot, args.frame), args.frame))
     if key in ('film', 'vertical'):
+        wanted.add('geluid/mokum.wav' if key == 'film' else 'geluid/mokum-hoog.wav')
         wanted.add('assets/pakken/scans/dier-reiger.sk')  # end card
         wanted.update(('assets/dieren/beweging.json', 'assets/dieren/beweging.bin'))
     items = json.loads((ROOT / 'assets.json').read_bytes())
@@ -78,7 +83,14 @@ def main():
     for item in items:
         name = item['asset']
         if (key == 'all' or key == 'sources' and name.startswith('inputs-')
+                or key == 'audio' and name == 'inputs-foley.tar'
                 or name.startswith(f'inputs-{key}') or any(f[0] in wanted for f in item['files'])):
+            requests.append(item)
+    for item in json.loads((ROOT / 'soundtrack.json').read_bytes()):
+        group = item['group']
+        if (key in ('all', group) or key == 'audio' and group != 'masters'
+                or key == 'sources' and group in ('samples', 'stems')
+                or any(f[0] in wanted for f in item['files'])):
             requests.append(item)
     provided = {p for item in requests for p, _, _ in item['files']}
     tracked = {s[66:]: s[:64] for s in (ROOT / 'SHA256SUMS').read_text().splitlines()}
@@ -108,8 +120,9 @@ def main():
             part = CACHE / (name + '.part')
             if not part.exists() or part.stat().st_size != item['size']:
                 print(f'Fetching {name}', flush=True)
+                tag = 'soundtrack-v1' if 'group' in item else 'assets-v1'
                 subprocess.run(['curl', '-q', '--fail', '--location', '--retry', '3',
-                                '--continue-at', '-', '--output', part, URL + name], check=True)
+                                '--continue-at', '-', '--output', part, URL + tag + '/' + name], check=True)
             matches(part, item['size'], item['digest'])
             part.replace(archive)
         install(archive, todo)

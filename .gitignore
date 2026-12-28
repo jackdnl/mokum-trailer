@@ -21,3 +21,9 @@ __pycache__/
 /sim/fijn/
 /sim/romp.sdf
 /geluid/bron/
+/masters/
+/geluid/instr/
+/geluid/stem/
+/geluid/stem-hoog/
+/geluid/mokum*.wav
+/geluid/alleen-muziek*.wav

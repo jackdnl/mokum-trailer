@@ -49,7 +49,7 @@ The following commands are full renders. Budget for hours of work, substantial R
 ```sh
 python tools/fetch.py film
 python tools/render.py film out/final --production
-python archive/py/post.py film jobs=1
+python archive/py/post.py film jobs=1 crf=15
 ```
 
 For the vertical cut use the same environment and output tree. The vertical names begin with `v`, so they coexist with the wide shots.
@@ -57,10 +57,10 @@ For the vertical cut use the same environment and output tree. The vertical name
 ```sh
 python tools/fetch.py vertical
 python tools/render.py vertical out/final --production
-python archive/py/post.py hoog jobs=1
+python archive/py/post.py hoog jobs=1 crf=16
 ```
 
-The encoder writes `mokum-trailer-1920x1080.mp4` or `mokum-vertical-1080x1920.mp4` at 24 fps with the respective original effects track. The public post script stops if required frames are missing. It leaves existing movies alone. The music and the final loudness processing of the combined mix are absent.
+The encoder writes `mokum-trailer-1920x1080.mp4` or `mokum-vertical-1080x1920.mp4` at 24 fps with the corresponding final mix encoded as stereo AAC at 320 kb/s. The original H.264 settings use CRF 15 for wide and CRF 16 for vertical. The public post script stops if required frames are missing. It leaves existing movies alone. Use `python tools/fetch.py masters` for the original scored movies in `masters/`.
 
 [production.py](../tools/production.py) selects the take and samples per pixel from the final render lists. Shots s08, s09, s09b, s10, s10b, s11, s12, s14, v6, v6b and v7 used 64 samples on Metal. The remaining motion shots used 32 on CPU. Three shots used the `klad` takes. For s05 the feather detail was expensive enough to require the smaller city layers. The closing shot s15 was rendered again after a bottle covered the heron's head in the reflection. The release includes the final clip. The public runner uses the CPU tracer for both groups and passes the original shutter, camera and layer references to the player. [render.py](../tools/render.py) divides work at clip boundaries and sets `first` and `until` so the player only loads relevant animation ranges.
 
@@ -83,6 +83,6 @@ To study the generation steps, use a disposable copy. The original bake scripts 
 * [crash.py](py/crash.py) and [deuk.py](py/deuk.py) call the two Bloodshot studies. Build them in the patched checkout with `./scripts/bloodshot build mokum_crash` and `./scripts/bloodshot build mokum_deuk`.
 * The water solver executable belongs at `sim/plons` relative to the repository root. Build it there with `g++ -O3 -march=native -ffast-math -fopenmp -std=c++17 archive/sim/plons.cpp -o sim/plons`. The supplied `sim/fijn/` snapshots contain the actual 3.5 cm run, which used a 514 × 286 × 629 grid. No solver run is needed to play the shots.
 * [stills.py](py/stills.py) defines three dedicated cameras. The seven delivered pictures also include v8 frame 30, s09b frame 10, s11 frame 28 and s10 frame 40. [foto.py](py/foto.py) exports the take files.
-* [geluid.py](py/geluid.py) places sound effects against the shot and car clocks. [klank.py](py/klank.py) reads the original recordings. The public entry point writes a separate effects file under `out/`. Use the supplied bounces for playback.
+* [geluid.py](py/geluid.py) places sound effects against the shot and car clocks. [klank.py](py/klank.py) reads the original recordings. See [Half zeven](../SOUND.md) for the composition, stems, listener position at mix time and both final mixes.
 
 The Python sources have portable paths and some formatting changes. The local queue, machine locks, remote transfers and private production notes are omitted. The public build, download and render commands replace those launch steps.

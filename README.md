@@ -4,7 +4,11 @@
 
 A heron won't move. A red Volvo swerves, goes through the bicycles and railing, and lands in the canal. Two minutes later the bird is standing on its roof.
 
-This is the Bloodshot source for the Mokum trailer. The [release](https://github.com/jackdnl/mokum-trailer/releases/tag/assets-v1) contains the original scene files for both cuts, including the Amsterdam streets, animals, car, glass and water. The player reads the actual takes. The score is excluded. The two effects-only tracks are included.
+This is the Bloodshot source for the Mokum trailer. The [visual release](https://github.com/jackdnl/mokum-trailer/releases/tag/assets-v1) contains the original scene files for both cuts, including the Amsterdam streets, animals, car, glass and water. The player reads the actual takes. The [soundtrack release](https://github.com/jackdnl/mokum-trailer/releases/tag/soundtrack-v1) includes the finished films, the original score and the final mixes.
+
+**Watch the original films** · [Wide, 46.25 s](https://github.com/jackdnl/mokum-trailer/releases/download/soundtrack-v1/mokum-trailer-1920x1080.mp4) · [Vertical, 15 s](https://github.com/jackdnl/mokum-trailer/releases/download/soundtrack-v1/mokum-vertical-1080x1920.mp4)
+
+[Listen to “Half zeven”](https://github.com/jackdnl/mokum-trailer/releases/download/soundtrack-v1/alleen-muziek.wav) · [Read the composition](archive/py/muziek.py) · [Rebuild the soundtrack](SOUND.md)
 
 [Approach](still-1.jpg) · [Impact](extra/still-5-hek.jpg) · [Airborne](extra/still-7-sprong.jpg) · [Splash](extra/still-6-plons.jpg) · [Aftermath](still-3.jpg) · [Closing shot](extra/still-4-half-zeven.jpg)
 
@@ -47,19 +51,25 @@ At **16.25 seconds**, [s09 and s09b](archive/py/shots.py#L332-L392) spend 40 scr
 | Command | Contents |
 | --- | --- |
 | `python3 tools/fetch.py s13 --frame 48 --list` | Show package sizes without downloading |
-| `python3 tools/fetch.py film` | All shots and title inputs for the 46.25-second cut (28.8 GB) |
-| `python3 tools/fetch.py vertical` | The 15-second vertical cut with its own cameras (13.2 GB) |
+| `python3 tools/fetch.py film` | Wide shots, title inputs and finished mix (28.8 GB) |
+| `python3 tools/fetch.py vertical` | Vertical shots, title inputs and finished mix (13.2 GB) |
 | `python3 tools/fetch.py stills` | The three dedicated still cameras |
-| `python3 tools/fetch.py sources` | Bake inputs, city, effects recordings and water simulation (7.5 GB) |
-| `python3 tools/fetch.py all` | All takes, alternate layers and source data |
+| `python3 tools/fetch.py sources` | Bake inputs, city, effects, stems, instruments and water simulation (9.1 GB) |
+| `python3 tools/fetch.py masters` | Both finished MP4s under `masters/` (181 MB) |
+| `python3 tools/fetch.py audio` | Scores, final mixes, stems, instruments and effects inputs (1.79 GB) |
+| `python3 tools/fetch.py all` | All takes, alternate layers, source data, sound and finished films |
 | `python3 tools/fetch.py all --check` | Verify a fully populated checkout offline |
 
-The full download is about 48 GB. Allow 90 GB for the extracted project, plus space for the toolchain and renders. Downloads resume on rerun. The downloader checks the SHA-256 digest of each package and every extracted file and refuses to overwrite a different file. It removes the downloaded archives after extraction unless given `--keep`.
+The full download is about 50 GB. Allow 90 GB for the extracted project, plus space for the toolchain and renders. Downloads resume on rerun. The downloader checks the SHA-256 digest of each package and every extracted file and refuses to overwrite a different file. It removes the downloaded archives after extraction unless given `--keep`.
 
 ## Versions and scope
 
 [build.sh](build.sh) fetches [Bloodshot 5de403854dd238a0c7e8acc22bc5391adccbd67c](https://github.com/anomalyco/bloodshot/tree/5de403854dd238a0c7e8acc22bc5391adccbd67c) into a new `bloodshot/` directory, applies [the production renderer changes](engine/look.patch), copies in the [player](engine/src/examples/flagship/mokum_film/main.blood) and builds with Blood 0.0.23 (`f3fc22cb0beab5bef698feaf274a7d472deb61af`). Setup downloads the pinned compiler and packages.
 
-The public scripts replace machine-specific paths and job scheduling. The original assets, masks, effects tracks and take files are byte-for-byte copies. The master videos and music are outside this release. The original used both Metal and CPU rendering. Different backends and encoders can produce different pixels.
+The public scripts replace machine-specific paths and job scheduling. The original assets, masks, effects tracks and take files are byte-for-byte copies. The finished films and audio downloads are also byte-for-byte copies. The original used both Metal and CPU rendering. Different backends and encoders can produce different pixels.
 
-[Asset credits](ASSETS.md) · [Per-take references](manifest.csv) · [Package and file hashes](assets.json) · [Git asset hashes](SHA256SUMS) · [Bloodshot MIT notice](engine/LICENSE)
+[Asset credits](ASSETS.md) · [Per-take references](manifest.csv) · [Visual and input hashes](assets.json) · [Sound and master hashes](soundtrack.json) · [Git asset hashes](SHA256SUMS) · [Bloodshot MIT notice](engine/LICENSE)
+
+## Licence
+
+Jack’s original work is under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). See [scope and third-party credits](ASSETS.md#licence) for the code, recordings, artwork and release files.

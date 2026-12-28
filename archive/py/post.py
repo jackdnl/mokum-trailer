@@ -1,5 +1,5 @@
 """post.py film|hoog [src=out/final] [out=file.mp4] [draft=1] [from=s03 to=s08]: frames -> captions, end card, a trace of grain -> H.264 with the sound.
-Requires all the original rendered frames, plus the effects-only audio file."""
+Requires all the original rendered frames, plus the finished mix for this cut."""
 import sys
 import shots,kaart,subprocess,cv2,os,numpy as np
 from kaart import lay,CREAM,out as soft
@@ -56,11 +56,13 @@ def one(job):
 def made(job):
     """a frame that afwerk.py finished before"""
     return cv2.imread(f'{ROOT}out/af/{job[0]}/{job[1]:04d}.png').tobytes()
-def main(kind,src='out/final',out=None,draft=0,frm=None,to=None,crf=15,jobs=3,stil=1,af=0):
+def main(kind,src='out/final',out=None,draft=0,frm=None,to=None,crf=None,jobs=3,stil=1,af=0):
     tall=kind=='hoog';W,H=(1080,1920) if tall else (1920,1080);L=list(shots.VERT if tall else shots.ORDER);t0=0
+    if crf is None: crf=16 if tall else 15
     if frm: k=L.index(frm);t0=sum(shots.SH[q]['n'] for q in L[:k])/FPS;L=L[k:]
     if to: L=L[:L.index(to)+1]
-    src=src if src[0]=='/' else ROOT+src;out=out or ROOT+('mokum-vertical-1080x1920.mp4' if tall else 'mokum-trailer-1920x1080.mp4');N=sum(shots.SH[q]['n'] for q in L);wav=ROOT+'geluid/alleen-geluid'+('-hoog' if tall else '')+'.wav'
+    src=src if src[0]=='/' else ROOT+src;out=out or ROOT+('mokum-vertical-1080x1920.mp4' if tall else 'mokum-trailer-1920x1080.mp4');N=sum(shots.SH[q]['n'] for q in L);wav=ROOT+'geluid/mokum'+('-hoog' if tall else '')+'.wav'
+    if not os.path.isfile(wav): raise SystemExit('Missing mix. Run python3 tools/fetch.py mix')
     cmd=['ffmpeg','-n','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-ss',f'{t0:.5f}','-t',f'{N/FPS:.5f}','-i',wav,'-vf','scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709','-c:v','libx264','-preset','slow' if not draft else 'veryfast','-crf',str(crf),'-maxrate','40M','-bufsize','60M','-profile:v','high','-level','4.2','-g','48','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv','-c:a','aac','-b:a','320k','-ar','48000','-movflags','+faststart','-shortest',out]
     J=[];f=0
     for name in L:
@@ -78,4 +80,4 @@ def main(kind,src='out/final',out=None,draft=0,frm=None,to=None,crf=15,jobs=3,st
     if p.wait(): raise SystemExit('FFmpeg failed')
     print(out,f,'frames','%.2f s'%(f/FPS))
 if __name__=='__main__':
-    k=dict(x.split('=') for x in sys.argv[2:]);main(sys.argv[1],k.get('src','out/final'),k.get('out'),int(k.get('draft','0')),k.get('from'),k.get('to'),int(k.get('crf','15')),int(k.get('jobs','3')),int(k.get('stil','1')),int(k.get('af','0')))
+    k=dict(x.split('=') for x in sys.argv[2:]);main(sys.argv[1],k.get('src','out/final'),k.get('out'),int(k.get('draft','0')),k.get('from'),k.get('to'),int(k['crf']) if 'crf' in k else None,int(k.get('jobs','3')),int(k.get('stil','1')),int(k.get('af','0')))

@@ -1,10 +1,10 @@
 # Production files and credits
 
-The repository contains the player, renderer patch, scene and finishing scripts, camera data, Volvo source model, hero stills, title masks, rigid-body track and effects-only audio. The [release](https://github.com/jackdnl/mokum-trailer/releases/tag/assets-v1) holds the larger original files.
+The repository contains the player, renderer patch, scene and finishing scripts, camera data, Volvo source model, hero stills, title masks, rigid-body track and effects-only audio. The [visual release](https://github.com/jackdnl/mokum-trailer/releases/tag/assets-v1) holds the larger original files.
 
 ## Finding an asset
 
-[manifest.csv](manifest.csv) maps each take to the exact file, package, byte count and SHA-256. The player runs one directory below the repository root. A reference such as `../sets/held.mset` resolves to `sets/held.mset`. [assets.json](assets.json) lists the contents of every release download. Each Zstandard file holds a single original scene file. The tar archives group related inputs. [SHA256SUMS](SHA256SUMS) covers original data in Git.
+[manifest.csv](manifest.csv) maps each take to the exact file, package, byte count and SHA-256. The player runs one directory below the repository root. A reference such as `../sets/held.mset` resolves to `sets/held.mset`. [assets.json](assets.json) lists the visual release downloads. [soundtrack.json](soundtrack.json) covers the soundtrack and finished films. Each Zstandard file holds a single original scene file. The tar archives group related inputs. [SHA256SUMS](SHA256SUMS) covers original data in Git.
 
 | Path | Contents |
 | --- | --- |
@@ -17,7 +17,8 @@ The repository contains the player, renderer patch, scene and finishing scripts,
 | `sim/lang*`, `sim/romp.sdf`, `sim/fijn/` | The crash track, collision hull, debris and 178 water solver snapshots |
 | `cache/` | Production bake inputs including wheel marks, leaf sprites, shell geometry and water normals |
 | `titel/` | Original title and caption masks, metrics and lettering settings |
-| `geluid/` | Original effects-only bounces, recording credits, input list and individual field recordings |
+| `geluid/` | Score and effects bounces, mixes, stems, samples, pitch table, recording credits and sound inputs |
+| `masters/` | The original scored MP4s in both aspect ratios |
 
 ## Picture
 
@@ -28,6 +29,10 @@ The repository contains the player, renderer patch, scene and finishing scripts,
 
 ## Sound
 
-The two `alleen-geluid` WAVs are the original 48 kHz stereo effects exports. [BRONNEN.txt](geluid/BRONNEN.txt) records the source links, contributors, changes and licence for each recording. The music credit describes the original film. The composition, instrumental samples, music stems, combined masters and scored videos are excluded.
+The two `alleen-geluid` WAVs are the original 48 kHz stereo effects exports. [BRONNEN.txt](geluid/BRONNEN.txt) records the source links, contributors, changes and licence for each recording. [Half zeven](SOUND.md) covers the original waltz, both edits, [CC0 instruments](geluid/VSCO-LICENSE) and final mixes.
 
-Preserve applicable credits, licence links and change notices when reusing third-party material. Bloodshot's [MIT notice](engine/LICENSE) applies to Bloodshot. The asset-specific terms above apply to their respective files. No blanket licence is granted for the remaining original work.
+## Licence
+
+Copyright © 2026 Jack (jackdnl). The [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) covers Jack’s original contributions to this repository and the `assets-v1` and `soundtrack-v1` downloads. This includes his code, documentation, scenes, animation, original artwork, composition, arrangements, stems, mixes and films to the extent he owns those rights. The text follows [The Shop’s pinned licence](https://github.com/the-shop/mitnc/blob/5230ebdd3ca877695d18482a0c079fd1074df595/LICENSE) with the project copyright holder, as described in [the paper](https://arxiv.org/html/2612.40448v1).
+
+Third-party material keeps its own terms, including when incorporated into a scene, sound mix or film. Bloodshot and its upstream code remain under the [Bloodshot MIT notice](engine/LICENSE). The picture credits above, the [recording credits](geluid/BRONNEN.txt) and the [VSCO CC0 dedication](geluid/VSCO-LICENSE) apply to their respective material. Preserve all applicable notices, attribution, licence links and change descriptions when redistributing.

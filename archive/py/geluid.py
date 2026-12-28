@@ -1,7 +1,7 @@
-"""geluid.py [out.wav]: effects session. Recordings (see geluid/BRONNEN.txt) and the car placed by the real camera and car positions of every shot."""
+"""geluid.py [out.wav]: the whole sound track. Recordings (CC0, CC BY; see geluid/BRONNEN.txt), the waltz of muziek.py, and the car placed by the real camera and car positions of every shot."""
 import sys
 from klank import *
-import shots
+import shots, mix_camera
 from shots import SH,ORDER,VERT,FPS,UP
 JS=json.load(open(ROOT+'assets/pakken/geluid/klanken.json'))['sounds'];BT=10/24.
 ST={};_o=0
@@ -77,7 +77,8 @@ SRC=car_source()
 def follow(shot,bus='auto',g=0.,gm=0.,gb=0.,gs=0.,c0=None,ref=3.2,pw=1.,air=22.):
     """what the camera of a shot hears of the car: distance, side, delay (so Doppler), air"""
     s=SH[shot];n=s['n'];t=np.arange(int(n/FPS*SR))/SR;k=np.linspace(0,n,n*2+1);c=np.array([s['clock'](q,n) for q in k]);E=[];A=[];P=[]
-    for q,ck in zip(k,c): cc=s['cam'](q,n,ck);E.append(np.asarray(cc['e'],float));A.append(np.asarray(cc['a'],float));P.append(shots.C0.carpose(ck)[1]+UP*.5)
+    listener = mix_camera.s06 if shot == 's06' else s['cam']
+    for q,ck in zip(k,c): cc=listener(q,n,ck);E.append(np.asarray(cc['e'],float));A.append(np.asarray(cc['a'],float));P.append(shots.C0.carpose(ck)[1]+UP*.5)
     E,A,P=map(np.array,(E,A,P));d=P-E;r=np.linalg.norm(d,axis=1);f=A-E;f/=np.linalg.norm(f,axis=1,keepdims=True);rt=np.cross(f,UP);rt/=np.linalg.norm(rt,axis=1,keepdims=True);pan=(d*rt).sum(1)/np.maximum(r,1e-6);tk=k/FPS;R=np.interp(t,tk,r);C_=np.interp(t,tk,c)-R/343.;pn=np.interp(t,tk,pan)*.75
     gain=(ref/np.maximum(R,1.6))**pw;out=np.zeros((len(t),2))
     for q,(key,x) in enumerate(SRC.items()):
@@ -183,7 +184,7 @@ def master(M,music=True,t0=0.,t1=DUR):
     tot=w_+fx['onder']+fx['bel']+fx['lucht']+(mx+S['bel']+S['lucht'])*db(-2.5)*db(duck)[:,None]
     tot=bp(tot,26);return tot,fx,mus
 def loudness(x):
-    import re;p=ROOT+'out/measured.wav';wav(p,x);o=subprocess.run(['ffmpeg','-hide_banner','-nostats','-i',p,'-af','ebur128=peak=true','-f','null','-'],capture_output=True,text=True).stderr;s=o[o.rindex('Summary'):];return float(re.search(r'I:\s+(-?[\d.]+)',s).group(1)),float(re.search(r'LRA:\s+([\d.]+)',s).group(1)),float(re.search(r'Peak:\s+(-?[\d.]+)',s).group(1))
+    import re;p=ROOT+'geluid/_lu.wav';wav(p,x);o=subprocess.run(['ffmpeg','-hide_banner','-nostats','-i',p,'-af','ebur128=peak=true','-f','null','-'],capture_output=True,text=True).stderr;s=o[o.rindex('Summary'):];return float(re.search(r'I:\s+(-?[\d.]+)',s).group(1)),float(re.search(r'LRA:\s+([\d.]+)',s).group(1)),float(re.search(r'Peak:\s+(-?[\d.]+)',s).group(1))
 def wav(p,x):
     from scipy.io import wavfile;wavfile.write(p,SR,np.asarray(x,'f4'))
 def limit(x,ceil=-1.3,look=.004,rel=.09):
@@ -198,7 +199,6 @@ def finish(tot,target=-14.5,sec=DUR):
         y=limit(np.tanh(x*db(g)*.9)/.9);I_,L,P=loudness(y);g+=target-I_
         if abs(target-I_)<.15: break
     print('loudness %.1f LUFS, range %.1f LU, peak %.1f dBTP, gain %.1f dB'%(I_,L,P,g));return y
-if __name__ == '__main__':
-    os.makedirs(ROOT+'out', exist_ok=True)
-    total, effects, _ = master(M, music=False)
-    wav(ROOT+'out/effects-'+(SNIT or 'film')+'.wav', sum(effects.values())[:int(DUR*SR)])
+if __name__=='__main__':
+    E_='-'+SNIT if SNIT else '';out=sys.argv[1] if len(sys.argv)>1 else ROOT+f'geluid/mokum{E_}.wav';tot,fx,mus=master(M);y=finish(tot);wav(out,y);wav(ROOT+f'geluid/alleen-geluid{E_}.wav',sum(fx.values())[:len(y)]);wav(ROOT+f'geluid/alleen-muziek{E_}.wav',mus[:len(y)]);None if SNIT else json.dump(sorted(USED),open(ROOT+'geluid/gebruikt.json','w'))
+    for k,A_,B_ in ([(k,ST[k],ST[k]+SH[k]['n']/FPS) for k in ORDER] if not SNIT else [(k,z,z+b-a) for a,b,z,k in SEG]): a,b=int(A_*SR),int(B_*SR);z=y[a:b];print(k,'%5.2f  rms %6.1f  peak %5.1f | fx %6.1f  music %6.1f'%(A_,20*np.log10(rms(z)),20*np.log10(np.abs(z).max()+1e-9),20*np.log10(rms(sum(fx.values())[a:b])),20*np.log10(rms(mus[a:b]))))
