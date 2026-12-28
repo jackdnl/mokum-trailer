@@ -1,0 +1,1472 @@
+diff --git a/src/linux/backstep.h b/src/linux/backstep.h
+index b065e3e..726a988 100644
+--- a/src/linux/backstep.h
++++ b/src/linux/backstep.h
+@@ -34,7 +34,7 @@ static Picture *storage(unsigned frame) {
+ }
+ static bool associated(const Movie *m) {
+   return m->decoder->codec_id==AV_CODEC_ID_PRORES &&
+-         m->frame->alpha_mode==AVALPHA_MODE_PREMULTIPLIED;
++         false; /* local patch: FFmpeg 8.0 has no alpha_mode */
+ }
+ static const Picture *back_step(Movie *m,unsigned i) {
+   if (!allow_back || m->seen<0 || !m->inter) return NULL;
+diff --git a/src/linux/bloom.c b/src/linux/bloom.c
+index a5a2d99..ddc6a2f 100644
+--- a/src/linux/bloom.c
++++ b/src/linux/bloom.c
+@@ -133,12 +133,15 @@ bool bs_bloom(Raster *light,Raster src,const float *g,bool linear) {
+   if (!light || !src.px || !src.w || !src.h || !g || src.w>(1u<<30) || src.h>(1u<<30)) return false;
+   unsigned w0=src.w/2+(src.w&1), h0=src.h/2+(src.h&1);
+   if (!w0 || !h0 || (size_t)w0>SIZE_MAX/sizeof(V4)/h0) return false;
+-  float rgb_depth=fminf(6.f,fmaxf(1.f,log2f(fmaxf(2.f,g[BS_CINEMA_SIGMA]))));
++  // Film patch (mokum): the widest engine octave ended in a visible rim round the sun. Three more
++  // octaves with a falling share give the glow a tail; the total stays the same.
++  float wide=log2f(fmaxf(2.f,g[BS_CINEMA_SIGMA])/48.f)+5.f;
++  float rgb_depth=fminf(9.f,fmaxf(1.f,wide+3.f));
+   float hs=isfinite(g[BS_CINEMA_HAL_SPREAD]) ? fminf(1.f,fmaxf(0.f,g[BS_CINEMA_HAL_SPREAD])) : 0.f;
+   float hal_depth=hs>0.f ? fminf(6.f,fmaxf(1.f,log2f(fmaxf(2.f,g[BS_CINEMA_SIGMA]*(1.f+3.f*hs))))) : rgb_depth;
+   float depth=fmaxf(rgb_depth,hal_depth);
+   float stretch=fminf(6.f,fmaxf(0.f,g[BS_CINEMA_PYRAMID]-1.f));
+-  Raster stack[7]={{NULL,w0,h0}};
++  Raster stack[10]={{NULL,w0,h0}};
+   int top=0;
+   size_t total=0;
+   while (top<depth && (stack[top].w>1 || stack[top].h>1)) {
+@@ -177,7 +180,8 @@ bool bs_bloom(Raster *light,Raster src,const float *g,bool linear) {
+   for (int i=0;i<top;i++)
+     reduce(stack[i+1],stack[i]);
+   for (int i=top;i-->0;) {
+-    float rw=fminf(1.f,fmaxf(0.f,rgb_depth-i));
++    float fall=fminf(1.f,fmaxf(0.f,i-wide+1.f));
++    float rw=fminf(1.f,fmaxf(0.f,rgb_depth-i))*(1.f-.366f*fall);
+     float hw=hs>0.f ? fminf(1.f,fmaxf(0.f,hal_depth-i)) : rw;
+     float hmix=hs>0.f ? (.94f+.035f*hs) : .94f;
+     expand(stack[i],stack[i+1],rw,stretch,hw,hmix);
+diff --git a/src/linux/linear_writer.c b/src/linux/linear_writer.c
+index 5b68a62..5d04087 100644
+--- a/src/linux/linear_writer.c
++++ b/src/linux/linear_writer.c
+@@ -335,7 +335,7 @@ static int start(LinearMovie *m, int width, int height, int num, int den) {
+   v->color_primaries = AVCOL_PRI_BT709;
+   v->colorspace = AVCOL_SPC_BT709;
+   v->color_trc = AVCOL_TRC_BT709;
+-  v->alpha_mode = AVALPHA_MODE_STRAIGHT;
++  /* local patch: FFmpeg 8.0 has no alpha_mode */
+   v->time_base = (AVRational){den, num};
+   v->framerate = av_inv_q(v->time_base);
+   v->sample_aspect_ratio = (AVRational){1,1};
+@@ -357,7 +357,7 @@ static int start(LinearMovie *m, int width, int height, int num, int den) {
+   m->frame->colorspace = v->colorspace;
+   m->frame->color_trc = v->color_trc;
+   m->frame->color_primaries = v->color_primaries;
+-  m->frame->alpha_mode = v->alpha_mode;
++
+   if ((rc = av_frame_get_buffer(m->frame, 32)) < 0) return rc;
+   uint8_t *buffer = av_malloc(65536);
+   if (!buffer) return AVERROR(ENOMEM);
+diff --git a/src/linux/trace/bvh.c b/src/linux/trace/bvh.c
+index 2877760..1481f91 100644
+--- a/src/linux/trace/bvh.c
++++ b/src/linux/trace/bvh.c
+@@ -143,13 +143,13 @@ static inline void descend(const Tree *tree,Slabs r,unsigned i,float t,Visit *st
+   if (b<=t) stack[(*top)++]=(Visit){i+(i&1 ? 1 : -1),b};
+ }
+ static inline void triangles(const Bank *bank,const Mesh *m,uint32_t id,const Packed *packed,Ray r,float time,
+-                             float start,Hit *h,bool any) {
++                             float start,Hit *h,bool any,const Cut *cut) {
+   const Span span=m->span;
+   const Tree *tree=&m->tree;
+   Slabs s=slabs(r,start);
+   float root=entry(s,tree->nodes,h->t);
+   if (!(root<=h->t)) return;
+-  if (packed) { walk4(tree,packed,r,s,id,h,any); return; }
++  if (packed) { walk4(tree,packed,r,s,time,id,h,any,cut); return; }
+   Visit stack[TreeDepth+1];
+   unsigned top=1;
+   stack[0]=(Visit){0,root};
+@@ -176,6 +176,7 @@ static inline void triangles(const Bank *bank,const Mesh *m,uint32_t id,const Pa
+       float t=dot(ac,k)*inv;
+       if (!(t>start && t<=h->t)) continue;
+       if (t==h->t && (id>h->id || (id==h->id && tri>=h->tri))) continue;
++      if (cut && !covered(cut->w,(Hit){t,u,b,id,tri},cut->ray)) continue;
+       *h=(Hit){t,u,b,id,tri};
+       if (any) return;
+     }
+@@ -191,12 +192,12 @@ static inline bool instances(const World *w,Ray r,float time,float start,uint32_
+     Pose pose=at_time(o,time);
+     Axes inv=o->moves ? dual(pose.b) : o->dual;
+     Ray local={project(inv,r.o-pose.o),project(inv,r.d)};
+-    triangles(w->bank,o->canopy ? o->canopy : w->bank->meshes+o->mesh,id,o->packed,local,time,start,h,any);
++    triangles(w->bank,o->canopy ? o->canopy : w->bank->meshes+o->mesh,id,o->packed,local,time,start,h,any,o->cut ? &(Cut){w,r} : NULL);
+     if (any && found(*h)) return true;
+   }
+   return false;
+ }
+-Hit pt_hit(const World *w,Ray r,float time,uint32_t mask,float start,float end) {
++static Hit nearest(const World *w,Ray r,float time,uint32_t mask,float start,float end) {
+   Hit h=miss(end);
+   Slabs s=slabs(r,start);
+   const Tree *tree=&w->tree;
+@@ -230,3 +231,75 @@ Hit pt_hit(const World *w,Ray r,float time,uint32_t mask,float start,float end)
+   }
+   return h;
+ }
++
++// Film patch (mokum): alpha_map cutouts on the CPU, as pathtrace_ser.metal.inc
++// does it. R >= cutoff keeps the hit; cutoff 0 draws once per ray and triangle.
++static inline uint32_t bits_of(float f) { return __builtin_bit_cast(uint32_t,f); }
++static uint32_t scramble(uint32_t x) {
++  x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; x^=x>>16;
++  return x;
++}
++static bool covered(const World *w,Hit h,Ray r) {
++  const Object *o=w->objects+h.id;
++  const Material *m=&o->m;
++  uint32_t binding=o->cut;
++  if (!binding) return true;
++  const Mesh *mesh=o->canopy ? o->canopy : w->bank->meshes+o->mesh;
++  const Span span=mesh->span;
++  const uint32_t *ix=w->bank->indices+span.index+3*h.tri;
++  const float *v=mesh->posed ? mesh->posed : w->bank->vertices+8*span.start;
++  const float *a=v+8*ix[0],*b=v+8*ix[1],*c=v+8*ix[2];
++  V2 st={a[6]+(b[6]-a[6])*h.u+(c[6]-a[6])*h.v,a[7]+(b[7]-a[7])*h.u+(c[7]-a[7])*h.v};
++  V2 uv=st*(V2){m->maps.w,-m->maps.w}+(V2){0,1};
++  float alpha=sat(pt_tex_level(w->maps,(float)binding,uv,0));
++  if (m->optic.w>0) return alpha>=m->optic.w;
++  uint32_t x=bits_of(r.o.x)*0x9e3779b9u^bits_of(r.d.x)*0x27d4eb2du;
++  uint32_t y=bits_of(r.o.y)*0x85ebca6bu^bits_of(r.d.y)*0x94d049bbu;
++  uint32_t z=bits_of(r.o.z)*0xc2b2ae35u^bits_of(r.d.z)*0x369dea0fu;
++  uint32_t k=scramble(x^y^z)^scramble(h.id+0x1cc3u)^scramble(h.tri+0x2351u);
++  return alpha>(scramble(k)>>8)*0x1p-24f;
++}
++Hit pt_hit(const World *w,Ray r,float time,uint32_t mask,float start,float end) {
++  return nearest(w,r,time,mask,start,end);
++}
++// Film patch (mokum): is there anything on this shadow ray that stops all light? The first one found ends the search.
++// Things light goes through (glass, water, spray) only raise *veil; the caller then walks past them in order.
++bool pt_blocked(const World *w,Ray r,float time,float start,float end,bool *veil) {
++  Slabs s=slabs(r,start);
++  const Tree *tree=&w->tree;
++  if (!tree->used || !tree->nodes) return false;
++  float root=entry(s,tree->nodes,end);
++  if (!(root<=end)) return false;
++  const Packed *p=tree->packed;
++  Job jobs[QuadDepth];
++  Visit stack[TreeDepth+1];
++  unsigned n=1,top=1;
++  jobs[0]=(Job){p ? p->root : (Child){0},start};
++  stack[0]=(Visit){0,root};
++  while (p ? n : top) {
++    unsigned first,count;
++    if (p) {
++      Child l=jobs[--n].link;
++      if (!l.count) { n=push4(tree,p->nodes+l.first,jobs,n,s,end); continue; }
++      first=l.first; count=l.count;
++    } else {
++      const Node *q=tree->nodes+stack[--top].node;
++      if (!q->count) { descend(tree,s,q->start,end,stack,&top); continue; }
++      first=q->start; count=q->count;
++    }
++    for (unsigned j=0;j<count;j++) {
++      unsigned id=tree->order[first+j];
++      const Object *o=w->objects+id;
++      if (!(o->mask & Shadow) || (o->veil && *veil)) continue;
++      Pose pose=at_time(o,time);
++      Axes inv=o->moves ? dual(pose.b) : o->dual;
++      Ray local={project(inv,r.o-pose.o),project(inv,r.d)};
++      Hit h=miss(end);
++      triangles(w->bank,o->canopy ? o->canopy : w->bank->meshes+o->mesh,id,o->packed,local,time,start,&h,true,o->cut ? &(Cut){w,r} : NULL);
++      if (!found(h)) continue;
++      if (!o->veil) return true;
++      *veil=true;
++    }
++  }
++  return false;
++}
+diff --git a/src/linux/trace/filter.c b/src/linux/trace/filter.c
+index 2787d59..dd523ff 100644
+--- a/src/linux/trace/filter.c
++++ b/src/linux/trace/filter.c
+@@ -1,5 +1,8 @@
+ // Edge-aware à trous in demodulated linear radiance. Reconstruct a mixed
+ // pixel in exposed light, never dividing partial coverage by one pigment.
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE // dlopen and the clock, for Open Image Denoise at the end of this file
++#endif
+ #include "transport.h"
+ typedef struct {
+   const Exposure *e;
+@@ -174,3 +177,99 @@ void pt_filter(const Exposure *e,V4 *tmp) {
+   }
+   if (from!=e->output) memcpy(e->output,from,e->width*e->height*sizeof(V4));
+ }
++
++// Open Image Denoise 2.x on the processor, in place of the passes above: BLOODSHOT_DENOISE=oidn, as on the Mac.
++// Loaded at run time (BLOODSHOT_OIDN_LIB names the library file). The guides are smoothed first, then the picture.
++#include <dlfcn.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++enum { OidnCpu=1,OidnFloat3=3,OidnHigh=6 };
++static struct {
++  void *(*device)(int);
++  void (*commit)(void*);
++  int (*failed)(void*,const char**);
++  void *(*filter)(void*,const char*);
++  void (*image)(void*,const char*,void*,int,size_t,size_t,size_t,size_t,size_t);
++  void (*flag)(void*,const char*,bool);
++  void (*number)(void*,const char*,int);
++  void (*ready)(void*);
++  void (*run)(void*);
++  void (*drop)(void*);
++  void *dev;
++  const char *error;
++  char text[256];
++} od;
++static pthread_once_t od_once=PTHREAD_ONCE_INIT;
++static pthread_mutex_t od_lock=PTHREAD_MUTEX_INITIALIZER;
++static void od_load(void) {
++  const char *path=getenv("BLOODSHOT_OIDN_LIB");
++  void *lib=dlopen(path && path[0] ? path : "libOpenImageDenoise.so.2",RTLD_NOW|RTLD_LOCAL);
++  if (!lib) { snprintf(od.text,sizeof od.text,"BLOODSHOT_DENOISE=oidn: %s",dlerror()); od.error=od.text; return; }
++  const struct { const char *name; void **to; } want[]={
++    {"oidnNewDevice",(void**)&od.device},{"oidnCommitDevice",(void**)&od.commit},{"oidnGetDeviceError",(void**)&od.failed},
++    {"oidnNewFilter",(void**)&od.filter},{"oidnSetSharedFilterImage",(void**)&od.image},{"oidnSetFilterBool",(void**)&od.flag},
++    {"oidnSetFilterInt",(void**)&od.number},{"oidnCommitFilter",(void**)&od.ready},{"oidnExecuteFilter",(void**)&od.run},
++    {"oidnReleaseFilter",(void**)&od.drop}};
++  for (unsigned i=0;i<sizeof want/sizeof *want;i++)
++    if (!(*want[i].to=dlsym(lib,want[i].name))) { od.error="BLOODSHOT_DENOISE=oidn: the library lacks a function"; return; }
++  od.dev=od.device(OidnCpu);
++  if (!od.dev) { od.error="BLOODSHOT_DENOISE=oidn: no processor device"; return; }
++  od.commit(od.dev);
++}
++bool pt_oidn_wanted(void) {
++  const char *v=getenv("BLOODSHOT_DENOISE");
++  return v && !strcmp(v,"oidn");
++}
++static const char *od_check(void) {
++  const char *msg=NULL;
++  if (!od.failed(od.dev,&msg)) return NULL;
++  snprintf(od.text,sizeof od.text,"BLOODSHOT_DENOISE=oidn: %s",msg ? msg : "unknown error");
++  return od.text;
++}
++static const char *od_pass(const Exposure *e,const char *what) {
++  size_t w=e->width,h=e->height;
++  float *a=e->aux;
++  void *f=od.filter(od.dev,"RT");
++  if (!f) return "BLOODSHOT_DENOISE=oidn: no filter";
++  if (what) {
++    float *p=a+(what[0]=='n' ? 3 : 0);
++    od.image(f,what,p,OidnFloat3,w,h,0,24,24*w);
++    od.image(f,"output",p,OidnFloat3,w,h,0,24,24*w);
++  } else {
++    od.image(f,"color",e->output,OidnFloat3,w,h,0,sizeof(V4),sizeof(V4)*w);
++    od.image(f,"albedo",a,OidnFloat3,w,h,0,24,24*w);
++    od.image(f,"normal",a+3,OidnFloat3,w,h,0,24,24*w);
++    od.image(f,"output",e->output,OidnFloat3,w,h,0,sizeof(V4),sizeof(V4)*w);
++    od.flag(f,"hdr",true);
++    od.flag(f,"cleanAux",true);
++  }
++  od.number(f,"quality",what ? OidnHigh-1 : OidnHigh);
++  od.ready(f);
++  const char *err=od_check();
++  if (!err) { od.run(f); err=od_check(); }
++  od.drop(f);
++  return err;
++}
++const char *pt_oidn(const Exposure *e) {
++  pthread_once(&od_once,od_load);
++  if (od.error) return od.error;
++  struct timespec a,b;
++  clock_gettime(CLOCK_MONOTONIC,&a);
++  pthread_mutex_lock(&od_lock);
++  const char *err=od_pass(e,"albedo");
++  if (!err) err=od_pass(e,"normal");
++  if (!err) err=od_pass(e,NULL);
++  pthread_mutex_unlock(&od_lock);
++  clock_gettime(CLOCK_MONOTONIC,&b);
++  if (getenv("BLOODSHOT_GPU_INFO")) fprintf(stderr,"trace: oidn %.2f s\n",(b.tv_sec-a.tv_sec)+1e-9*(b.tv_nsec-a.tv_nsec));
++  size_t n=(size_t)e->width*e->height;
++  for (size_t j=0;j<n && !err;j++) {
++    V c=e->output[j].xyz;
++    if (!finite3(c)) c=rgb(65000); // an overshoot in the sun
++    e->output[j].xyz=vmax(c,rgb(0));
++  }
++  return err;
++}
+diff --git a/src/linux/trace/integrate.c b/src/linux/trace/integrate.c
+index 4bcd54b..6a52d75 100644
+--- a/src/linux/trace/integrate.c
++++ b/src/linux/trace/integrate.c
+@@ -94,7 +94,8 @@ static inline __attribute__((always_inline)) V path(
+     if (w->panes || w->mists) h=pt_panes(w,h,&r,time,n,depth,spread,&mask,&weight,&sum,&pdf,fire_share,!inside);
+     if (!depth && mask==Indirect) { g->id=PaneImage; last_gloss=rgb(1); }
+     if (!found(h)) {
+-      sum+=weight*(terminal ? pt_escaped_direct(w,r.d,pdf) : pt_escaped(w,r.d,pdf,depth ? NULL : bg));
++      { float q=pdf<=0 && spread>.16f ? -1 : pdf; // rough, then mirror, then the sun's disc: unsampleable, left out
++      sum+=weight*(terminal ? pt_escaped_direct(w,r.d,q) : pt_escaped(w,r.d,q,depth ? NULL : bg)); }
+       break;
+     }
+     const Object *o=w->objects+h.id;
+@@ -380,6 +381,7 @@ static inline __attribute__((always_inline)) V path(
+       weight/=survive;
+     }
+     float br=z<l.pc ? l.gloss : z<l.ps+l.pc ? sq(s.rough) : 1;
++    if (br<.003f) receiver=false; // a mirror (a puddle): the lamp behind its glass is seen in it, no other estimator finds that path
+     spread=hi(spread,.32f*br);
+     if (fg>0.f) min_alpha=pt_filter_glossy_alpha(min_alpha,br,fg);
+     if (l.fiber) {
+@@ -423,7 +425,7 @@ static inline __attribute__((always_inline)) void pixels(void *ptr,unsigned y,bo
+     V4 total={0};
+     float meter=0;
+     float mean=0,m2=0,third=0;
+-    V worst=rgb(0),next=rgb(0);
++    V worst=rgb(0),next=rgb(0),aa=rgb(0),an=rgb(0);
+     Guide guide={.id=PaneImage};
+     bool mixed=false;
+     for (;n.sample<count;n.sample++) {
+@@ -434,6 +436,7 @@ static inline __attribute__((always_inline)) void pixels(void *ptr,unsigned y,bo
+       Ray r=pt_primary(l,c,x+u,y+v,e->width,e->height,n);
+       Guide g={.tint=rgb(1),.rough=-1,.id=UINT32_MAX,.z=60000};
+       V value=path(simple,e,pixel,r,l,t,n,bg,&g,count,&meter);
++      if (e->aux) { aa+=clip(g.tint); an+=g.normal; }
+       if (guide.id==PaneImage) guide=g;
+       else if (g.id!=PaneImage) {
+         mixed|=g.id!=guide.id;
+@@ -484,6 +487,11 @@ static inline __attribute__((always_inline)) void pixels(void *ptr,unsigned y,bo
+     total*=c[BS_CAM_EXPOSURE]; total.w*=c[BS_CAM_EXPOSURE];
+     if (e->world->stellar && !c[BS_CAM_DENOISE_PASSES]) total.w=meter*c[BS_CAM_EXPOSURE]/count;
+     e->output[pixel]=total;
++    if (e->aux) {
++      float *q=e->aux+6*(size_t)pixel;
++      aa/=count; an/=count;
++      q[0]=aa.x; q[1]=aa.y; q[2]=aa.z; q[3]=an.x; q[4]=an.y; q[5]=an.z;
++    }
+     if (e->guide) {
+       if (e->budget) { mixed|=e->guide[pixel].id!=guide.id; guide=e->guide[pixel]; }
+       if (mixed) { guide.id=Mixed; guide.tint=rgb(1); }
+@@ -598,9 +606,11 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
+   pt_init_samples();
+   s->stellar=world.stellar && !c[BS_CAM_DENOISE_PASSES];
+   e.lens=pt_lens(c,0);
++  if (need_guide && pt_oidn_wanted() && !(e.aux=calloc(n,6*sizeof(float)))) { error="Scene3D guide allocation failed"; goto done; }
+   error=c[BS_CAM_HISTORY_COUNT] ? pt_temporal(s,&e,tmp) : pt_raw(s,&e);
+   if (error) goto done;
+-  if (need_guide) pt_filter(&e,tmp);
++  if (e.aux) { if ((error=pt_oidn(&e))) goto done; }
++  else if (need_guide) pt_filter(&e,tmp);
+   if ((error=pt_photons(&e))) goto done;
+   if ((error=pt_shafts(&e))) goto done;
+   for (size_t j=0;j<n;j++) {
+@@ -610,6 +620,7 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
+       out[4*j+k]=bound(v[k],0,65000);
+   }
+ done:
++  free(e.aux);
+   if (ps) ps->busy=false;
+   else if (owned) {
+     free(e.output);
+diff --git a/src/linux/trace/light.c b/src/linux/trace/light.c
+index e522fe2..c55666d 100644
+--- a/src/linux/trace/light.c
++++ b/src/linux/trace/light.c
+@@ -4,24 +4,37 @@
+ #include "fire.h"
+ #include "reservoir.h"
+ 
++// Film patch (mokum): seen by the camera or in a mirror the sun is twice as wide
++// and a quarter as bright, or its peak does not fit the half float plate on
++// Metal and turns green or white there. Rough lobes keep the true disc.
++static V disc(const World *w,V d,float pdf) {
++  V sun=rgb(0);
++  for (unsigned j=0;j<w->light_count;j++) {
++    const Object *o=&w->objects[w->lights[j]];
++    const Material *m=&o->m;
++    float k=m->cone.x;
++    if (m->finish.w!=6 || k>=1) continue;
++    float p=(1-w->env_p)*o->pmf/(TAU*(1-k));
++    bool crisp=pdf<=0 || pdf>64*p;
++    float cap=(crisp ? 4.f : 1.f)*(1-k);
++    if (-dot(d,m->z.xyz)<1-cap) continue;
++    sun+=m->emit.xyz*((crisp ? 1 : mis(pdf,p))/(PI*cap*(2-cap)));
++  }
++  return sun;
++}
+ V pt_escaped_direct(const World *w,V d,float pdf) {
++  bool dim=pdf<0; if (dim) pdf=0;
+   V sky=rgb(0);
+   if (w->dome) {
+     float p;
+     V e=pt_env(w,d,&p);
+     sky+=e*(pdf>0 ? mis(pdf,p) : 1);
+   }
+-  for (unsigned j=0;j<w->light_count;j++) {
+-    const Object *o=&w->objects[w->lights[j]];
+-    const Material *m=&o->m;
+-    float k=m->cone.x;
+-    if (m->finish.w!=6 || k>=1 || -dot(d,m->z.xyz)<k) continue;
+-    float p=(1-w->env_p)*o->pmf/(TAU*(1-k));
+-    sky+=m->emit.xyz*((pdf>0 ? mis(pdf,p) : 1)/(PI*(1-k)*(1+k)));
+-  }
++  if (!dim) sky+=disc(w,d,pdf);
+   return sky;
+ }
+ V pt_escaped(const World *w,V d,float pdf,const float *bg) {
++  bool dim=pdf<0; if (dim) pdf=0;
+   const float *c=w->c;
+   V sky=bg ? load3(bg) : load3(c+BS_CAM_SKY_R);
+   if (!bg && (c[BS_CAM_ZENITH_R] || c[BS_CAM_ZENITH_G] || c[BS_CAM_ZENITH_B]))
+@@ -31,14 +44,7 @@ V pt_escaped(const World *w,V d,float pdf,const float *bg) {
+     V e=pt_env(w,d,&p);
+     sky+=e*(pdf>0 ? mis(pdf,p) : 1);
+   }
+-  for (unsigned j=0;j<w->light_count;j++) {
+-    const Object *o=&w->objects[w->lights[j]];
+-    const Material *m=&o->m;
+-    float k=m->cone.x;
+-    if (m->finish.w!=6 || k>=1 || -dot(d,m->z.xyz)<k) continue;
+-    float p=(1-w->env_p)*o->pmf/(TAU*(1-k));
+-    sky+=m->emit.xyz*((pdf>0 ? mis(pdf,p) : 1)/(PI*(1-k)*(1+k)));
+-  }
++  if (!dim) sky+=disc(w,d,pdf);
+   return sky;
+ }
+ V pt_emitted(const World *w,const Object *o,V p,V outgoing) {
+@@ -187,6 +193,11 @@ V pt_visibility_from(const World *w,V p,V d,float length,float time,float start,
+   bool clear_shadow=w->glass && !w->dispersion && w->c[BS_CAM_DENOISE_PASSES]>0 && w->c[BS_CAM_HISTORY_COUNT]==0 &&
+       w->c[BS_CAM_FIREFLY_LIMIT]>0 && w->c[BS_CAM_PHOTONS]==0 && w->c[BS_CAM_BOUNCES]>=4;
+   V tau=rgb(1);
++  if (!ignore) { // film patch (mokum): stop at the first thing no light goes through; walk in order only past glass, water and spray
++    bool veil=false;
++    if (pt_blocked(w,(Ray){p,d},time,start,end,&veil)) return rgb(0);
++    if (!veil) return tau;
++  }
+   for (unsigned k=0;k<32;k++) {
+     Hit h=pt_hit(w,(Ray){p,d},time,(ignore || clear_shadow) ? NearestShadow : Shadow,start,end);
+     if (!found(h)) return tau;
+@@ -219,7 +230,8 @@ V pt_visibility_from(const World *w,V p,V d,float length,float time,float start,
+         tau*=1-f0;
+         bool front=pt_surface(w,h,(Ray){p,d},time,0,(Axes){0},false,false).front;
+         if (!front) {
+-          if (peak(m->medium.xyz)>0) tau*=exp3(-m->medium.xyz*hi(0,h.t-start));
++          // Film patch (mokum): light through a splash comes from between the drops, hardly tinted.
++          if (peak(m->medium.xyz)>0) tau*=exp3(-.1f*m->medium.xyz*hi(0,h.t-start));
+           else tau*=m->base.xyz;
+         }
+       }
+diff --git a/src/linux/trace/maps.c b/src/linux/trace/maps.c
+index e284b0d..e3ae8d0 100644
+--- a/src/linux/trace/maps.c
++++ b/src/linux/trace/maps.c
+@@ -18,9 +18,15 @@
+ #include <libswscale/swscale.h>
+ #include <png.h>
+ #endif
++#if defined(__x86_64__)
++#include <immintrin.h>
++#endif
+ static void drop(Mips *p) {
+-  for (unsigned j=0;j<p->levels;j++)
++  for (unsigned j=0;j<p->levels;j++) {
+     free(p->pixels[j]);
++    free(p->half[j]);
++  }
++  free(p->raw);
+   *p=(Mips){0};
+ }
+ static void dispose(Maps *m) {
+@@ -267,6 +273,33 @@ static float f16_to_f32(uint16_t h) {
+   memcpy(&out,&bits,sizeof out);
+   return out;
+ }
++// Pack a finished pyramid (see maps.h). Only for the CPU tracer: the Vulkan one uploads the float levels.
++static bool packs(void) {
++#if defined(__x86_64__)
++  static int on=-1;
++  if (on<0) { const char *e=getenv("BLOODSHOT_TRACE"); on=e && !strcmp(e,"cpu") && !getenv("BLOODSHOT_WIDE_MAPS") && __builtin_cpu_supports("f16c") && __builtin_cpu_supports("avx2"); }
++  return on;
++#else
++  return false;
++#endif
++}
++#if defined(__x86_64__)
++__attribute__((target("avx2,f16c"))) static bool pack(Mips *p,uint32_t *raw,const float *table) {
++  p->last=p->pixels[p->levels-1][0];
++  if (raw) { free(p->pixels[0]); p->pixels[0]=NULL; p->raw=raw; p->table=table; }
++  for (unsigned l=raw ? 1 : 0;l<p->levels;l++) {
++    size_t n=(size_t)((p->width+(1u<<l)-1)>>l)*((p->height+(1u<<l)-1)>>l);
++    uint16_t *to=malloc(8*n);
++    if (!to) return false;
++    roomy(to,8*n);
++    const float *from=(const float *)p->pixels[l];
++    for (size_t i=0;i<n;i++) _mm_storel_epi64((__m128i *)(to+4*i),_mm_cvtps_ph(_mm_loadu_ps(from+4*i),0));
++    p->half[l]=to; free(p->pixels[l]); p->pixels[l]=NULL;
++  }
++  return true;
++}
++#endif
++static const char *load(Image *image,bool color);
+ static const char *bind(Maps *m,float ref,bool color,bool current) {
+   if (!ref) return NULL;
+   if (!(ref>=1 && ref<BS_MAP_BIND_MAX && floorf(ref)==ref)) return "invalid Scene3D map binding";
+@@ -275,8 +308,11 @@ static const char *bind(Maps *m,float ref,bool color,bool current) {
+   Image *image=m->images+id-1;
+   if (current) image->wanted|=1u<<color;
+   else image->prior|=1u<<color;
++  if (image->role[color].levels) return NULL;
++  return load(image,color);
++}
++static const char *load(Image *image,bool color) {
+   Mips *dst=image->role+color;
+-  if (dst->levels) return NULL;
+   const uint32_t *r=image->record,*src=r+2;
+   uint32_t raw=r[0];
+   bool slope=(raw&BS_MAP_SLOPE_BIT)!=0, norm16=(raw&BS_MAP_NORM16_BIT)!=0, hdr16=(raw&BS_MAP_HDR16_BIT)!=0, r16=(raw&BS_MAP_R16_BIT)!=0;
+@@ -285,13 +321,36 @@ static const char *bind(Maps *m,float ref,bool color,bool current) {
+   if (norm16 && color) return "normal16 image used as Scene3D colour";
+   if (r16 && color) return "r16 scalar image used as Scene3D colour";
+   unsigned w=raw&~(uint32_t)BS_MAP_FLAGS_MASK,h=r[1];
+-  uint32_t *decoded=NULL;
++  uint32_t *decoded=NULL,*keep=NULL;
++  const float *decode=NULL;
+   if (!w) {
+     src=decoded=decode_view((const uint8_t *)src,h,&w,&h);
+     if (!src) return "cannot decode Scene3D embedded PNG/JPEG";
+   }
+   Mips p={.width=w,.height=h,.levels=1};
+   size_t count=(size_t)w*h;
++#if defined(__x86_64__)
++  if (packs() && !norm16 && !hdr16 && !r16 && !slope && !(w&1) && !(h&1)) {
++    // 8 bits per channel: keep them, and make the second level straight from them (saves a gigabyte per house front).
++    static float tables[2][256];
++    float *table=tables[color];
++    for (unsigned i=0;i<256;i++) table[i]=color ? srgb_decode(i/255.f) : i/255.f;
++    if (!(keep=decoded)) { if (!(keep=malloc(4*count))) return "Scene3D image allocation failed"; memcpy(keep,src,4*count); }
++    roomy(keep,4*count);
++    unsigned nw=w/2,nh=h/2;
++    V *to=malloc(sizeof(V)*nw*nh);
++    if (!to) { free(keep); return "Scene3D mip allocation failed"; }
++    for (unsigned y=0;y<nh;y++) for (unsigned x=0;x<nw;x++) {
++      const uint32_t *a=keep+2*(size_t)y*w+2*x;
++      uint32_t q[4]={a[0],a[1],a[w],a[w+1]};
++      V c[4];
++      for (int i=0;i<4;i++) c[i]=v3(table[q[i]&255u],table[(q[i]>>8)&255u],table[(q[i]>>16)&255u]);
++      to[(size_t)y*nw+x]=.25f*((c[0]+c[1])+(c[2]+c[3]));
++    }
++    p.pixels[1]=to; p.levels=2; w=nw; h=nh; decode=table; decoded=NULL;
++    goto rest;
++  }
++#endif
+   p.pixels[0]=malloc(sizeof(V)*count);
+   if (!p.pixels[0]) { free(decoded); return "Scene3D image allocation failed"; }
+   if (norm16) {
+@@ -321,15 +380,24 @@ static const char *bind(Maps *m,float ref,bool color,bool current) {
+       p.pixels[0][j]=v3((a&65535u)/65535.f,(a>>16)/65535.f,1);
+     }
+   } else {
+-    float table[256];
++    static float tables[2][256];
++    float *table=tables[color];
+     for (unsigned i=0;i<256;i++)
+       table[i]=color ? srgb_decode(i/255.f) : i/255.f;
++    if (packs() && (w>1 || h>1)) {
++      keep=decoded;
++      if (!keep && (keep=malloc(4*count))) memcpy(keep,src,4*count);
++      decode=table;
++    }
+     for (size_t j=0;j<count;j++) {
+       uint32_t a=src[j];
+       p.pixels[0][j]=v3(table[a&255u],table[(a>>8)&255u],table[(a>>16)&255u]);
+     }
+   }
+-  free(decoded);
++  if (decoded!=keep) free(decoded);
++#if defined(__x86_64__)
++rest:
++#endif
+   while (w>1 || h>1) {
+     unsigned nw=(w+1)/2,nh=(h+1)/2;
+     V *from=p.pixels[p.levels-1],*to=malloc(sizeof(V)*nw*nh);
+@@ -342,9 +410,59 @@ static const char *bind(Maps *m,float ref,bool color,bool current) {
+     reduce(from,to,w,h);
+     w=nw; h=nh;
+   }
++#if defined(__x86_64__)
++  if (packs() && !pack(&p,keep,decode)) { drop(&p); return "Scene3D image packing failed"; }
++#endif
+   *dst=p;
+   return NULL;
+ }
++// Film patch (mokum): decode all pictures of the scene at once on all cores; pt_bind then finds them ready (or reports what is wrong with one).
++#include "../rows.h"
++typedef struct { Maps *m; uint32_t *jobs; } Warm;
++static void warm_one(void *p,unsigned k) {
++  Warm *w=p;
++  Image *image=w->m->images+(w->jobs[k]>>1);
++  bool color=w->jobs[k]&1;
++  if (!image->role[color].levels) load(image,color);
++}
++void pt_warm(Maps *maps,const float *draws,unsigned stride,unsigned count) {
++#if defined(__x86_64__)
++  static const unsigned slots[]={40,45,41,42,44,46,7,77,87,BS_DRAW_AUX_MAPS_OFFSET,BS_DRAW_AUX_MAPS_OFFSET+1,BS_DRAW_AUX_MAPS_OFFSET+2};
++  if (!packs() || !maps->used) return;
++  uint32_t *jobs=malloc(8ull*maps->used);
++  if (!jobs) return;
++  unsigned n=0;
++  for (unsigned k=0;k<count;k++,draws+=stride) {
++    Material m;
++    memcpy(&m,draws,sizeof m);
++    if (m.finish.w==BS_DRAW_PLUME) continue;
++    for (unsigned i=0;i<13;i++) {
++      if (i<12 && slots[i]==77 && m.finish.w==BS_DRAW_INSTANCE) continue;
++      if (i<12 && slots[i]>=BS_DRAW_AUX_MAPS_OFFSET && m.finish.w!=BS_DRAW_INSTANCE) continue;
++      if (i==12 && !(m.finish.w==BS_DRAW_INSTANCE && fabsf(m.pbr.w)>1)) continue;
++      float ref=i<12 ? m.values[slots[i]] : (float)(((uint32_t)fabsf(m.pbr.w)-1u)&(BS_DRAW_HOLDOUT_BIT-1));
++      if (!(ref>=1 && ref<BS_MAP_BIND_MAX)) continue;
++      unsigned id=(unsigned)ref & BS_MAP_BIND_MASK,color=i<2;
++      if (!id || id>maps->used) continue;
++      Image *image=maps->images+id-1;
++      if (image->role[color].levels || (image->queued&(1u<<color))) continue;
++      image->queued|=1u<<color;
++      jobs[n++]=(id-1)<<1|color;
++    }
++  }
++  // the biggest first, so that no core is left with one at the end
++  for (unsigned i=1;i<n;i++) {
++    uint32_t j=jobs[i]; unsigned at=i;
++    for (;at && maps->images[jobs[at-1]>>1].record[1]<maps->images[j>>1].record[1];at--) jobs[at]=jobs[at-1];
++    jobs[at]=j;
++  }
++  if (n>1) bs_rows(n,warm_one,&(Warm){maps,jobs});
++  for (unsigned i=0;i<n;i++) maps->images[jobs[i]>>1].queued=0;
++  free(jobs);
++#else
++  (void)maps; (void)draws; (void)stride; (void)count;
++#endif
++}
+ const char *pt_bind(Maps *maps,const Material *m,bool current) {
+   if (m->finish.w==BS_DRAW_PLUME) return NULL;
+   static const unsigned slots[]={
+@@ -357,6 +475,8 @@ const char *pt_bind(Maps *maps,const Material *m,bool current) {
+     const char *e=bind(maps,m->values[slots[i]],i<2,current);
+     if (e) return e;
+   }
++  if (m->finish.w==BS_DRAW_INSTANCE && fabsf(m->pbr.w)>1)
++    return bind(maps,(float)(((uint32_t)fabsf(m->pbr.w)-1u)&(BS_DRAW_HOLDOUT_BIT-1)),false,current);
+   return NULL;
+ }
+ // Publish only the validated current bindings. History is validated too,
+@@ -392,7 +512,36 @@ static inline unsigned wrap(int i,int n,unsigned mode) {
+   if (i<0) i+=period;
+   return i>=n ? period-1-i : i;
+ }
++static inline V last(const Mips *p) { return p->pixels[p->levels-1] ? p->pixels[p->levels-1][0] : p->last; }
++#if defined(__x86_64__)
++__attribute__((target("avx2,f16c"))) static V sample_packed(const Mips *p,unsigned mode,unsigned level,V2 uv) {
++  int w=(p->width+(1u<<level)-1)>>level,h=(p->height+(1u<<level)-1)>>level;
++  V2 xy=uv*(V2){w,h}-.5f;
++  int x=(int)floorf(xy.x),y=(int)floorf(xy.y);
++  size_t at[4];
++  if ((unsigned)x<(unsigned)(w-1) && (unsigned)y<(unsigned)(h-1)) {
++    at[0]=(size_t)y*w+x; at[1]=at[0]+1; at[2]=at[0]+w; at[3]=at[2]+1;
++  } else {
++    size_t u=wrap(x,w,mode%3),a=wrap(x+1,w,mode%3),v=(size_t)wrap(y,h,mode/3)*w,b=(size_t)wrap(y+1,h,mode/3)*w;
++    at[0]=v+u; at[1]=v+a; at[2]=b+u; at[3]=b+a;
++  }
++  V4 c[4];
++  if (!level && p->raw) {
++    const float *t=p->table;
++    for (int i=0;i<4;i++) { uint32_t q=p->raw[at[i]]; c[i]=(V4){t[q&255u],t[(q>>8)&255u],t[(q>>16)&255u],0}; }
++  } else {
++    const uint16_t *t=p->half[level];
++    for (int i=0;i<4;i++) c[i]=(V4)_mm_cvtph_ps(_mm_loadl_epi64((const __m128i *)(t+4*at[i])));
++  }
++  float fx=xy.x-x,fy=xy.y-y;
++  V4 top=c[0]+(c[1]-c[0])*fx,low=c[2]+(c[3]-c[2])*fx;
++  return (top+(low-top)*fy).xyz;
++}
++#endif
+ static V sample(const Mips *p,unsigned mode,unsigned level,V2 uv) {
++#if defined(__x86_64__)
++  if (!p->pixels[level]) return sample_packed(p,mode,level,uv);
++#endif
+   int w=(p->width+(1u<<level)-1)>>level,h=(p->height+(1u<<level)-1)>>level;
+   V2 xy=uv*(V2){w,h}-.5f;
+   int x=(int)floorf(xy.x),y=(int)floorf(xy.y);
+@@ -413,7 +562,7 @@ V2 pt_tex_size(const Maps *m,float ref,bool color) {
+ float pt_tex_level(const Maps *m,float ref,V2 uv,float lod) {
+   unsigned id=(unsigned)ref, mode=id>>BS_MAP_BIND_SHIFT;
+   const Mips *p=&m->images[(id&BS_MAP_BIND_MASK)-1].role[0];
+-  if (p->levels<=1 || !isfinite(uv.x) || !isfinite(uv.y)) return p->pixels[p->levels-1][0].x;
++  if (p->levels<=1 || !isfinite(uv.x) || !isfinite(uv.y)) return last(p).x;
+   if (fabsf(uv.x)>16000) uv.x=mode%3==1 ? sat(uv.x) : fmodf(uv.x,2);
+   if (fabsf(uv.y)>16000) uv.y=mode/3==1 ? sat(uv.y) : fmodf(uv.y,2);
+   float clamped=bound(lod,0.f,(float)(p->levels-1));
+@@ -425,19 +574,19 @@ float pt_tex_level(const Maps *m,float ref,V2 uv,float lod) {
+ V pt_tex(const Maps *m,float ref,bool color,V2 uv,V2 dx,V2 dy) {
+   unsigned id=(unsigned)ref, mode=id>>BS_MAP_BIND_SHIFT;
+   const Mips *p=&m->images[(id&BS_MAP_BIND_MASK)-1].role[color];
+-  if (p->levels==1) return p->pixels[0][0];
++  if (p->levels==1) return last(p);
+   V2 size={p->width,p->height},a=dx*size,b=dy*size;
+   // Eigenvectors of J J^T are the two axes of the projected pixel in
+   // texel space. Integrate the long one; only prefilter to the short one.
+   float xx=a.x*a.x+b.x*b.x,xy=a.x*a.y+b.x*b.y,yy=a.y*a.y+b.y*b.y;
+   float d=sqrtf(sq(xx-yy)+4*xy*xy),large=.5f*(xx+yy+d);
+   float major=sqrtf(large),minor=hi(hi(1,major/16),sqrtf(hi(0,.5f*(xx+yy-d))));
+-  if (!isfinite(major) || !isfinite(uv.x) || !isfinite(uv.y)) return p->pixels[p->levels-1][0];
++  if (!isfinite(major) || !isfinite(uv.x) || !isfinite(uv.y)) return last(p);
+   if (fabsf(uv.x)>16000) uv.x=mode%3==1 ? sat(uv.x) : fmodf(uv.x,2);
+   if (fabsf(uv.y)>16000) uv.y=mode/3==1 ? sat(uv.y) : fmodf(uv.y,2);
+   if (major<=1) return sample(p,mode,0,uv);
+   float lod=log2f(minor);
+-  if (lod>=p->levels-1) return p->pixels[p->levels-1][0];
++  if (lod>=p->levels-1) return last(p);
+   unsigned l=(unsigned)lod,n=(unsigned)bound(ceilf(major/minor-.05f),1,16);
+   V2 axis=xx>yy ? (V2){large-yy,xy} : (V2){xy,large-xx};
+   axis*=major/(hi(1.e-15f,sqrtf(axis.x*axis.x+axis.y*axis.y))*size);
+diff --git a/src/linux/trace/maps.h b/src/linux/trace/maps.h
+index 6862e5e..0645a7f 100644
+--- a/src/linux/trace/maps.h
++++ b/src/linux/trace/maps.h
+@@ -4,11 +4,17 @@
+ typedef struct {
+   unsigned width,height,levels;
+   V *pixels[15];
++  // Mokum film: on the CPU path the pyramid is packed after it is built (level 0 as the 8 bits it came in, the rest as
++  // half floats): 6.7 bytes per texel in place of 21.3, so the full street fits in a shared machine.
++  uint32_t *raw;
++  const float *table;
++  uint16_t *half[15];
++  V last;
+ } Mips;
+ typedef struct {
+   const uint32_t *record;
+   Mips role[2];
+-  unsigned active,wanted,prior;
++  unsigned active,wanted,prior,queued;
+ } Image;
+ struct Dome {
+   int source;
+diff --git a/src/linux/trace/math3.h b/src/linux/trace/math3.h
+index 91b2991..b08dd4d 100644
+--- a/src/linux/trace/math3.h
++++ b/src/linux/trace/math3.h
+@@ -132,6 +132,14 @@ static inline Pose interpolate_srt(Pose a, Pose b, float t) {
+   Axes m1=srt_eval(q0,q1,s0,s1,(float)(k+1u)*.125f);
+   return (Pose){{mix(m0.x,m1.x,f),mix(m0.y,m1.y,f),mix(m0.z,m1.z,f)},mix(a.o,b.o,t)};
+ }
++// Film patch (mokum): the keys interpolate_srt works out for every ray, kept.
++static inline bool srt_keys(Pose a,Pose b,Axes *out) {
++  V s0,s1; V4 q0,q1; float g0,g1;
++  if (!srt_decompose(a.b,&s0,&q0,&g0) || !srt_decompose(b.b,&s1,&q1,&g1)) return false;
++  if (qdot(q0,q1)<0.f) q1=-q1;
++  for (unsigned k=0;k<9;k++) out[k]=srt_eval(q0,q1,s0,s1,(float)k*.125f);
++  return true;
++}
+ // Move by ulps on the geometric normal, with an absolute floor near 0.
+ static inline V offset(V p, V n) {
+   for (int k=0; k<3; k++) {
+diff --git a/src/linux/trace/packet4.h b/src/linux/trace/packet4.h
+index 8d366e3..8821899 100644
+--- a/src/linux/trace/packet4.h
++++ b/src/linux/trace/packet4.h
+@@ -4,6 +4,8 @@
+ // to world transforms, ties, interpolated geometry or generic traversal.
+ #pragma once
+ #include "world.h"
++#include "../rows.h"
++#include <immintrin.h>
+ 
+ // Same scalar root entry and degeneracy guards for both walks.
+ typedef struct {
+@@ -28,19 +30,25 @@ typedef struct {
+   Vx4 a,ab,ac;
+   uint32_t tri[4];
+ } Set;
++// Film patch (mokum): the cut-out test for a triangle of a leaf card, done at once in place of a new walk from the top.
++typedef struct { const World *w; Ray ray; } Cut;
++static bool covered(const World *w,Hit h,Ray r);
+ typedef struct { unsigned first,count; } Child;
++// Film patch (mokum): eight children per node in place of four, tested with one AVX instruction each.
++typedef float V8 __attribute__((ext_vector_type(8)));
+ typedef struct {
+-  Vx4 min,max;
+-  Child lane[4];
+-  unsigned pair,mask;
+-} Quad;
++  V8 box[6]; // min x y z, max x y z
++  Child lane[8];
++  unsigned mask,unused[7];
++} Oct;
+ struct Packed {
+   Child root;
+   unsigned groups,sets;
+   Set *leaf;
+-  Quad nodes[];
++  unsigned step; // 2: every set is followed by the same triangles at the end of the shutter
++  Oct nodes[];
+ };
+-static_assert(sizeof(Packed)%_Alignof(Set)==0 && sizeof(Quad)%_Alignof(Set)==0);
++static_assert(sizeof(Packed)%_Alignof(Oct)==0 && sizeof(Oct)%_Alignof(Oct)==0 && sizeof(Oct)==288);
+ static inline void put(Vx4 *v,unsigned lane,V p) {
+   v->x[lane]=p.x;
+   v->y[lane]=p.y;
+@@ -56,13 +64,13 @@ static Child pack(Packed *p,const Tree *tree,const Bank *bank,Span span,unsigned
+   if (n->count) {
+     if (!bank) return (Child){n->start,n->count};
+     unsigned count=(n->count+3)/4,first=p->sets;
+-    p->sets+=count;
+-    if (p->leaf) {
+-      const float *v=bank->vertices+8*span.start;
++    p->sets+=count*p->step;
++    if (p->leaf) for (unsigned pose=0;pose<p->step;pose++) {
++      const float *v=bank->vertices+8*(span.start+(size_t)pose*(span.count&CountMask));
+       for (unsigned j=0;j<n->count;j++) {
+         unsigned id=tree->order[n->start+j],lane=j%4;
+         const uint32_t *ix=bank->indices+span.index+3*id;
+-        Set *s=p->leaf+first+j/4;
++        Set *s=p->leaf+first+p->step*(j/4)+pose;
+         V a=load3(v+8*ix[0]);
+         put(&s->a,lane,a);
+         put(&s->ab,lane,load3(v+8*ix[1])-a);
+@@ -72,36 +80,48 @@ static Child pack(Packed *p,const Tree *tree,const Bank *bank,Span span,unsigned
+     }
+     return (Child){first,count};
+   }
+-  unsigned id=p->groups++;
+-  for (unsigned j=0;j<2;j++) {
+-    const Node *kid=root+n->start+j;
+-    unsigned first=kid->count ? n->start+j : kid->start;
+-    for (unsigned k=0;k<(kid->count ? 1 : 2);k++) {
+-      unsigned slot=2*j+k;
+-      Child link=pack(p,tree,bank,span,first+k);
+-      if (p->leaf) {
+-        Quad *q=p->nodes+id;
+-        put(&q->min,slot,load3(root[first+k].x));
+-        put(&q->max,slot,load3(root[first+k].y));
+-        q->lane[slot]=link;
+-        q->pair=n->start;
+-        q->mask|=1u<<slot;
+-      }
++  unsigned id=p->groups++,kids[8],k=2;
++  kids[0]=n->start; kids[1]=n->start+1;
++  while (k<8) { // open the largest child until there are eight
++    unsigned big=8;
++    float most=-1;
++    for (unsigned j=0;j<k;j++) {
++      const Node *q=root+kids[j];
++      if (q->count) continue;
++      V e=load3(q->y)-load3(q->x);
++      float a=dot(e,e.yzx);
++      if (a>most) { most=a; big=j; }
+     }
++    if (big==8) break;
++    unsigned from=root[kids[big]].start;
++    kids[big]=from; kids[k++]=from+1;
++  }
++  for (unsigned j=0;j<k;j++) {
++    Child link=pack(p,tree,bank,span,kids[j]);
++    if (!p->leaf) continue;
++    Oct *q=p->nodes+id;
++    for (unsigned c=0;c<3;c++) { q->box[c][j]=root[kids[j]].x[c]; q->box[3+c][j]=root[kids[j]].y[c]; }
++    q->lane[j]=link;
++    q->mask|=1u<<j;
+   }
+   return (Child){id,0};
+ }
+ 
+ static void prepare(Tree *tree,const Bank *bank,Span span,size_t *available) {
+-  if (tree->packed || tree->cost>*available || span.length/3>*available/(sizeof(Set)/4)) return;
+-  Packed total={0};
++  unsigned step=bank && (span.count&MotionBit) ? 2 : 1;
++  if (tree->packed || tree->cost>*available || span.length/3>*available/(step*sizeof(Set)/4)) return;
++  Packed total={.step=step};
+   pack(&total,tree,bank,span,0);
+-  size_t offset=sizeof(Packed)+sizeof(Quad)*total.groups;
+-  tree->cost=offset+sizeof(Set)*total.sets;
++  size_t offset=sizeof(Packed)+sizeof(Oct)*total.groups;
++  tree->cost=(offset+sizeof(Set)*total.sets+63)&~(size_t)63;
+   if (tree->cost>*available) return;
+-  Packed *p=calloc(1,tree->cost);
++  size_t room=tree->cost<(4u<<20) ? tree->cost : (tree->cost+(2u<<20)-1)&~(size_t)((2u<<20)-1);
++  Packed *p=aligned_alloc(tree->cost<(4u<<20) ? 64 : 2u<<20,room);
+   if (!p) return;
++  roomy(p,room);
++  memset(p,0,tree->cost);
+   *available-=tree->cost;
++  p->step=step;
+   p->leaf=(void *)((char *)p+offset);
+   p->root=pack(p,tree,bank,span,0);
+   tree->packed=p;
+@@ -110,20 +130,31 @@ static void prepare(Tree *tree,const Bank *bank,Span span,size_t *available) {
+ // Only after dispatch has chosen CPU. Static here means object-space
+ // vertices; animating instances share a packet. Unsupported or oversized
+ // meshes fall through to the same scalar traversal as the generic PSO.
++// Film patch (mokum): the budget was 96 MB in all; a street of 13 million triangles needs 1.5 GB. One mesh per core at a time.
++typedef struct { const Bank *bank; uint32_t *jobs; } Folds;
++static void fold_one(void *p,unsigned k) {
++  Folds *f=p;
++  Mesh *m=f->bank->meshes+f->jobs[k];
++  size_t room=(size_t)4<<30;
++  prepare(&m->tree,f->bank,m->span,&room);
++}
+ void pt_packs(World *w) {
+   const Bank *bank=w->bank;
+-  size_t budget=96<<20;
+-  for (unsigned j=0;j<bank->ns/4;j++) {
+-    const Tree *t=&bank->meshes[j].tree;
+-    if (t->packed) budget-=t->cost;
++  size_t room=(size_t)1<<30;
++  if (w->tree.used>1) prepare(&w->tree,NULL,(Span){0},&room);
++  uint32_t *jobs=malloc(4ull*(bank->ns/4)+4);
++  uint8_t *seen=calloc(bank->ns/4+1,1);
++  unsigned n=0;
++  for (unsigned i=0;jobs && seen && i<w->count;i++) {
++    const Object *o=w->objects+i;
++    if (o->canopy || !o->mask || seen[o->mesh] || bank->meshes[o->mesh].tree.packed) continue;
++    seen[o->mesh]=1; jobs[n++]=o->mesh;
+   }
+-  if (w->tree.used>1) prepare(&w->tree,NULL,(Span){0},&budget);
++  if (n) bs_rows(n,fold_one,&(Folds){bank,jobs});
++  free(jobs); free(seen);
+   for (unsigned i=0;i<w->count;i++) {
+     Object *o=w->objects+i;
+-    Mesh *m=bank->meshes+o->mesh;
+-    if ((m->span.count&MotionBit) || o->canopy || !o->mask) continue;
+-    prepare(&m->tree,bank,m->span,&budget);
+-    o->packed=m->tree.packed;
++    if (!o->canopy && o->mask) o->packed=bank->meshes[o->mesh].tree.packed;
+   }
+ }
+ 
+@@ -141,10 +172,20 @@ static inline V4 dot4(Vx4 a,Vx4 b) {
+   V4 x=a.x*b.x,y=a.y*b.y,z=a.z*b.z;
+   return x+y+z;
+ }
+-static inline bool four(const Set *s,unsigned n,Ray r,float start,
+-                        unsigned id,Hit *h,bool any) {
++static inline Vx4 mix4(Vx4 a,Vx4 b,float t) { return (Vx4){a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t}; }
++static inline bool four(const Set *from,unsigned n,unsigned step,float time,Ray r,float start,
++                        unsigned id,Hit *h,bool any,const Cut *cut) {
+   Vx4 d=replicate(r.d);
+-  for (unsigned j=0;j<n;j++,s++) {
++  Set moved;
++  for (unsigned j=0;j<n;j++,from+=step) {
++    const Set *s=from;
++    if (step==2) {
++      moved.a=mix4(from[0].a,from[1].a,time);
++      moved.ab=mix4(from[0].ab,from[1].ab,time);
++      moved.ac=mix4(from[0].ac,from[1].ac,time);
++      memcpy(moved.tri,from->tri,sizeof moved.tri);
++      s=&moved;
++    }
+     Vx4 z=cross4(d,s->ac),q={r.o.x-s->a.x,r.o.y-s->a.y,r.o.z-s->a.z};
+     V4 det=dot4(s->ab,z);
+     I4 valid=__builtin_elementwise_abs(det)>=1.e-28f;
+@@ -157,62 +198,45 @@ static inline bool four(const Set *s,unsigned n,Ray r,float start,
+       unsigned i=__builtin_ctz(lanes),tri=s->tri[i];
+       lanes&=lanes-1;
+       if (t[i]>h->t || (t[i]==h->t && (id>h->id || (id==h->id && tri>=h->tri)))) continue;
++      if (cut && !covered(cut->w,(Hit){t[i],u[i],b[i],id,tri},cut->ray)) continue;
+       *h=(Hit){t[i],u[i],b[i],id,tri};
+       if (any) return true;
+     }
+   }
+   return false;
+ }
+-static inline V4 near4(Vx4 a,Vx4 b,float start) {
+-  V4 x=a.x<b.x ? a.x : b.x;
+-  V4 y=a.y<b.y ? a.y : b.y;
+-  V4 z=a.z<b.z ? a.z : b.z;
+-  V4 k=x>start ? x : start,l=y>z ? y : z;
+-  return k>l ? k : l;
+-}
+-static inline Vx4 slabs4(Vx4 edge,Slabs r) {
+-  return (Vx4){(edge.x-r.o.x)*r.inv.x,(edge.y-r.o.y)*r.inv.y,(edge.z-r.o.z)*r.inv.z};
+-}
+-// Jobs kept in exactly the scalar traversal order. Even the order of very
+-// near-coincident surfaces can matter: roundoff in a slab entry vs actual
+-// intersection affects pruning. On ties, the right child is visited first.
+-// Retire one job, at most three outstanding siblings for two binary levels.
+-enum { QuadDepth=1+3*((TreeDepth+1)/2) };
++// Children that the ray meets go on the stack, the farthest first.
++enum { QuadDepth=1+7*(TreeDepth+1) };
+ typedef struct {
+   Child link;
+   float entry;
+ } Job;
+-static inline unsigned push4(const Tree *tree,const Quad *q,Job *jobs,unsigned n,Slabs s,float limit) {
+-  Vx4 a=slabs4(q->min,s),b=slabs4(q->max,s);
+-  V4 t=near4(a,b,s.start);
+-  V4 end=-near4((Vx4){-a.x,-a.y,-a.z},(Vx4){-b.x,-b.y,-b.z},-limit);
+-  unsigned lanes=mask4(t<=end)&q->mask;
+-  if (!(lanes&(lanes-1))) {
+-    if (lanes) {
+-      unsigned i=__builtin_ctz(lanes);
+-      jobs[n++]=(Job){q->lane[i],t[i]};
+-    }
+-    return n;
+-  }
+-  // Child bounds lie within their parent's expanded bounds. Only evaluate
+-  // the binary parent entries if *both* families survived their slab test.
+-  unsigned order=0;
+-  if ((lanes&3) && (lanes&12)) {
+-    const Node *root=tree->nodes+q->pair;
+-    if (entry(s,root,limit)<entry(s,root+1,limit)) order=2;
++static inline unsigned push4(const Tree *tree,const Oct *q,Job *jobs,unsigned n,Slabs s,float limit) {
++  (void)tree;
++  const __m256 *box=(const __m256 *)q->box;
++  __m256 near=_mm256_set1_ps(s.start),far=_mm256_set1_ps(limit);
++  for (unsigned c=0;c<3;c++) {
++    __m256 o=_mm256_set1_ps(s.o[c]),k=_mm256_set1_ps(s.inv[c]);
++    unsigned back=s.inv[c]<0 ? 3 : 0;
++    near=_mm256_max_ps(near,_mm256_mul_ps(_mm256_sub_ps(box[c+back],o),k));
++    far=_mm256_min_ps(far,_mm256_mul_ps(_mm256_sub_ps(box[c+3-back],o),k));
+   }
+-  // Swap lanes in pairs to put the farther hit on the stack first.
+-  unsigned swaps=mask4(t<t.yxwz)&5;
+-  for (unsigned j=0;j<4;j++) {
+-    unsigned i=j^order;
+-    i^=(swaps>>(i&2))&1;
+-    jobs[n]=(Job){q->lane[i],t[i]};
+-    n+=(lanes>>i)&1;
++  unsigned lanes=(unsigned)_mm256_movemask_ps(_mm256_cmp_ps(near,far,_CMP_LE_OQ))&q->mask;
++  if (!lanes) return n;
++  float t[8];
++  _mm256_storeu_ps(t,near);
++  unsigned i=__builtin_ctz(lanes),from=n;
++  jobs[n++]=(Job){q->lane[i],t[i]};
++  for (lanes&=lanes-1;lanes;lanes&=lanes-1) {
++    i=__builtin_ctz(lanes);
++    unsigned at=n++;
++    for (;at>from && jobs[at-1].entry<t[i];at--) jobs[at]=jobs[at-1];
++    jobs[at]=(Job){q->lane[i],t[i]};
+   }
+   return n;
+ }
+-static inline void walk4(const Tree *tree,const Packed *p,Ray r,Slabs s,
+-                         unsigned id,Hit *h,bool any) {
++static inline void walk4(const Tree *tree,const Packed *p,Ray r,Slabs s,float time,
++                         unsigned id,Hit *h,bool any,const Cut *cut) {
+   Job jobs[QuadDepth];
+   unsigned n=1;
+   jobs[0]=(Job){p->root,s.start};
+@@ -221,7 +245,7 @@ static inline void walk4(const Tree *tree,const Packed *p,Ray r,Slabs s,
+     if (job.entry>h->t) continue;
+     Child l=job.link;
+     if (l.count) {
+-      if (four(p->leaf+l.first,l.count,r,s.start,id,h,any)) return;
++      if (four(p->leaf+l.first,l.count,p->step,time,r,s.start,id,h,any,cut)) return;
+       continue;
+     }
+     n=push4(tree,p->nodes+l.first,jobs,n,s,h->t);
+diff --git a/src/linux/trace/scene.c b/src/linux/trace/scene.c
+index 92baaa6..da0713e 100644
+--- a/src/linux/trace/scene.c
++++ b/src/linux/trace/scene.c
+@@ -1,5 +1,6 @@
+ // Stage owned, validated packets before Blood releases its slices. Reuse is
+ // always by bytes, including the sampled suffix (never by address or tick).
++#include "../rows.h"
+ #include "fire.h"
+ #include "maps.h"
+ #include <stdarg.h>
+@@ -30,6 +31,12 @@ static void clear(Bank *b) {
+   free(b->indices);
+   free(b->meshes);
+ }
++typedef struct { Mesh *meshes; const float *vertices; const uint32_t *indices; bool failed; } Grow;
++static void grow_one(void *p,unsigned k) {
++  Grow *g=p;
++  Mesh *m=g->meshes+k;
++  if (m->span.length && !pt_mesh(m,g->vertices+8*(size_t)m->span.start,g->indices)) g->failed=true;
++}
+ static const char *geometry(Bank *b,Input in,const Patch *pose) {
+   if (!in.v || !in.i || !in.s || !in.nv || !in.ni || !in.ns || in.nv%8 || in.ns%4 ||
+       in.nv>UINT32_MAX || in.ni>UINT32_MAX || in.ns>UINT32_MAX)
+@@ -69,6 +76,7 @@ static const char *geometry(Bank *b,Input in,const Patch *pose) {
+   next.spans=malloc(ns*4ull);
+   next.meshes=calloc(ns/4,sizeof(Mesh));
+   if (!next.vertices || !next.indices || !next.spans || !next.meshes) goto oom;
++  roomy(next.vertices,nv*4ull); roomy(next.indices,ni*4ull);
+   memcpy(next.vertices,in.v,4*cut);
+   memcpy(next.vertices+cut,tail,4*(nv-cut));
+   memcpy(next.indices,in.i,ni*4ull);
+@@ -97,8 +105,10 @@ static const char *geometry(Bank *b,Input in,const Patch *pose) {
+     }
+     Mesh *m=next.meshes+k/4;
+     m->span=(Span){s[k],s[k+1],s[k+2],s[k+3]};
+-    if (!pt_mesh(m,next.vertices+8*s[k],in.i)) goto oom;
+   }
++  Grow grow={next.meshes,next.vertices,in.i,false};
++  bs_rows(ns/4,grow_one,&grow); // film patch (mokum): one tree per mesh, on all cores
++  if (grow.failed) goto oom;
+   clear(b);
+   *b=next;
+   return NULL;
+@@ -159,8 +169,8 @@ static bool material_validate(const Material *m, char *reason, size_t cap) {
+   if (!integer(kind,BS_DRAW_KIND_MIN,BS_DRAW_KIND_MAX))
+     return mat_fail(reason,cap,"kind=%g out of integer [%d, %d]",kind,BS_DRAW_KIND_MIN,BS_DRAW_KIND_MAX);
+   // Do not interpret a packed mask as a normal scale or a scattering rate.
+-  if (fabsf(m->pbr.w)!=1)
+-    return mat_fail(reason,cap,"alpha_map and holdout require MetalRT");
++  if (fabsf(m->pbr.w)!=1 && (kind!=BS_DRAW_INSTANCE || fabsf(m->pbr.w)>BS_DRAW_HOLDOUT_BIT))
++    return mat_fail(reason,cap,"holdout requires MetalRT");
+   if (!integer(m->close_y.w,0,5))
+     return mat_fail(reason,cap,"reflection_set=%g out of integer [0, 5]",m->close_y.w);
+   if (kind==BS_DRAW_CRYO) return mat_fail(reason,cap,"Scene3D cryo fields require the Metal backend");
+@@ -401,6 +411,7 @@ const char *pt_prepare(Scene *s,Input in,const Patch *pose,unsigned control) {
+   if (err) return err;
+   if (in.nm>UINT32_MAX || (in.nm && !in.maps)) return "invalid Scene3D image bank";
+   if ((err=pt_maps(&s->maps,in.maps,in.nm))) return err;
++  pt_warm(s->maps,p+CameraWords,DrawWords,(stride-CameraWords)/DrawWords);
+   for (unsigned age=0;age<records;age++) {
+     const float *c=p+age*stride;
+     if ((err=pt_camera(c))) return err;
+@@ -560,6 +571,7 @@ const char *pt_world(World *w,Scene *s,const float *c) {
+     if (kind==BS_DRAW_REGOLITH && m->medium.w<=1) w->orbit=o;
+     if (kind==BS_DRAW_PLUME) w->pilot=m;
+     w->glass|=m->medium.w>1;
++    w->cutouts|=kind==BS_DRAW_INSTANCE && fabsf(m->pbr.w)>1;
+     w->panes|=kind==BS_DRAW_PANE || kind==BS_DRAW_OPTICAL_SHELL;
+     w->dispersion|=m->optic.z>0;
+     if (kind>0 && peak(m->emit.xyz)>0) {
+@@ -590,8 +602,39 @@ const char *pt_world(World *w,Scene *s,const float *c) {
+       boxes[j]=box_transform(node_box(o->canopy->tree.nodes[0]),o->open);
+     }
+   }
++  // Film patch (mokum): what the traversal needs per object, worked out once per frame.
++  bool clear=w->glass && !w->dispersion && c[BS_CAM_DENOISE_PASSES]>0 && c[BS_CAM_HISTORY_COUNT]==0 &&
++      c[BS_CAM_FIREFLY_LIMIT]>0 && c[BS_CAM_PHOTONS]==0 && c[BS_CAM_BOUNCES]>=4; // as clear_shadow in light.c
++  uint32_t turning=0;
++  for (uint32_t j=0;j<count;j++) {
++    Object *o=w->objects+j;
++    const Material *m=&o->m;
++    if (m->finish.w==BS_DRAW_INSTANCE) o->cut=((uint32_t)fabsf(m->pbr.w)-1u)&(BS_DRAW_HOLDOUT_BIT-1);
++    if (m->finish.w==BS_DRAW_INSTANCE && !(fabsf(m->pbr.w)>=1)) o->cut=0;
++    o->veil=m->finish.w==-6 || m->finish.w==-4 || (clear && m->medium.w>1 && m->optic.z==0);
++    turning+=o->moves && m->close_origin.w==BS_MOTION_SRT;
++  }
++  if (turning && (w->keys=malloc(9*sizeof(Axes)*turning))) {
++    Axes *at=w->keys;
++    for (uint32_t j=0;j<count;j++) {
++      Object *o=w->objects+j;
++      if (o->moves && o->m.close_origin.w==BS_MOTION_SRT && srt_keys(o->open,o->close,at)) { o->keys=at; at+=9; }
++    }
++  }
+   if (!pt_build(&w->tree,boxes,count)) goto oom;
+   free(boxes);
++  // As on Metal: keep a single small directional sun from being starved by strong local lights.
++  if (!w->stellar && w->light_count>1 && total>0) {
++    Object *sun=NULL; unsigned suns=0;
++    for (unsigned j=0;j<w->light_count;j++) {
++      Object *o=w->objects+w->lights[j];
++      if (o->m.finish.w==BS_DRAW_DIRECTIONAL && o->m.cone.x>.9995f) { sun=o; suns++; }
++    }
++    if (suns==1) {
++      float rest=total-sun->pmf,least=rest*(.35f/.65f);
++      if (rest>0 && sun->pmf<least) { total=rest+least; sun->pmf=least; }
++    }
++  }
+   if (total>0) {
+     float sum=0;
+     for (unsigned j=0;j<w->light_count;j++) {
+@@ -618,6 +661,7 @@ void pt_release(World *w) {
+   }
+   pt_free_tree(&w->tree);
+   free(w->cache);
++  free(w->keys);
+   free(w->lights);
+   free(w->objects);
+ }
+diff --git a/src/linux/trace/shafts.c b/src/linux/trace/shafts.c
+index 21285f1..dacd38f 100644
+--- a/src/linux/trace/shafts.c
++++ b/src/linux/trace/shafts.c
+@@ -87,32 +87,46 @@ static void shoot(void *ptr,unsigned y) {
+     f->fog[i]=(V4){v.x,v.y,v.z,h.t};
+   }
+ }
++// Film patch (mokum): eight depths per pixel, spread over its area and over the shutter. One depth per pixel gave
++// every edge stairs, and a dark rim where a pixel that was mostly far water took the near depth.
++enum { Sub=8 };
++static V haze_at(const Fog *f,V2 at,unsigned x,unsigned y,Ray ray,float depth) {
++  const Exposure *e=f->e;
++  V sum=rgb(0);
++  float mass=0;
++  for (int j=-2;j<=2;j++)
++    for (int i=-2;i<=2;i++) {
++    int a=(int)x/2+i,b=(int)y/2+j;
++    if (a<0 || b<0 || a>=(int)f->w || b>=(int)f->h) continue;
++    V4 value=f->fog[b*f->w+a];
++    float range=hi(.001f,.035f*depth);
++    float k=exp2f(-.44f*(sq(a-.5f*(at.x-.5f))+sq(b-.5f*(at.y-.5f)))-sq((depth-value.w)/range));
++    sum+=k*value.xyz;
++    mass+=k;
++  }
++  if (mass>1.e-7f) return sum/mass;
++  Chord chord=pt_chord(e->world->c,ray,depth);
++  return chord.start<chord.end ? scatter(e->world,ray,chord,hash32(y*e->width+x)) : rgb(0);
++}
+ static void composite(void *ptr,unsigned y) {
+   Fog *f=ptr;
+   Exposure *e=f->e;
+   const float *c=e->world->c;
++  bool sharp=c[BS_CAM_AIR_BILATERAL]!=0;
++  Lens lens[Sub];
++  float time[Sub];
++  for (unsigned s=0;s<Sub;s++) { time[s]=fract(.5f/Sub+s*.625f); lens[s]=pt_lens(c,time[s]); }
+   for (unsigned x=0;x<e->width;x++) {
+     V sum=rgb(0);
+-    float mass=0;
+-    if (!c[BS_CAM_AIR_BILATERAL]) sum=f->fog[f->w*(y/2)+x/2].xyz;
++    if (!sharp) sum=f->fog[f->w*(y/2)+x/2].xyz;
+     else {
+-      Ray ray={f->lens.eye,unit(axis_ray(f->lens,x+.5f,y+.5f,e->width,e->height))};
+-      Hit h=pt_hit(e->world,ray,.5f,Primary,0,c[BS_CAM_AIR_DISTANCE]);
+-      for (int j=-2;j<=2;j++)
+-        for (int i=-2;i<=2;i++) {
+-        int a=(int)x/2+i,b=(int)y/2+j;
+-        if (a<0 || b<0 || a>=(int)f->w || b>=(int)f->h) continue;
+-        V4 value=f->fog[b*f->w+a];
+-        float range=hi(.001f,.035f*h.t);
+-        float k=exp2f(-.44f*(sq(a-.5f*x)+sq(b-.5f*y))-sq((h.t-value.w)/range));
+-        sum+=k*value.xyz;
+-        mass+=k;
+-      }
+-      if (mass>1.e-7f) sum/=mass;
+-      else {
+-        Chord chord=pt_chord(c,ray,h.t);
+-        if (chord.start<chord.end) sum=scatter(e->world,ray,chord,hash32(y*e->width+x));
++      for (unsigned s=0;s<Sub;s++) {
++        V2 at={x+(s+.5f)/Sub,y+fract(.5f/Sub+s*.375f)};
++        Ray ray={lens[s].eye,unit(axis_ray(lens[s],at.x,at.y,e->width,e->height))};
++        Hit h=pt_hit(e->world,ray,time[s],Primary,0,c[BS_CAM_AIR_DISTANCE]);
++        sum+=haze_at(f,at,x,y,ray,h.t);
+       }
++      sum/=Sub;
+     }
+     e->output[y*e->width+x].xyz+=sum*c[BS_CAM_EXPOSURE];
+   }
+diff --git a/src/linux/trace/transport.h b/src/linux/trace/transport.h
+index 79e3be7..153e742 100644
+--- a/src/linux/trace/transport.h
++++ b/src/linux/trace/transport.h
+@@ -79,6 +79,7 @@ typedef struct {
+   struct Reservoir *di;
+   unsigned fields;
+   struct Probe *grid;
++  float *aux; // albedo and normal, averaged over all samples of a pixel, for Open Image Denoise
+ } Exposure;
+ static inline bool pt_studio_backface(const Material *m,V outgoing) {
+   return (m->finish.w==BS_DRAW_STUDIO_LIGHT || m->finish.w==BS_DRAW_BOUNCE_CARD) &&
+@@ -137,4 +138,6 @@ V pt_visibility(const World *w,V p,V d,float length,float time);
+ V pt_direct(const World *w,const Surface *s,const Lobes *l,float time,Net n,unsigned depth,bool last);
+ const char *pt_photons(Exposure *exp);
+ void pt_filter(const Exposure *exp,V4 *temp);
++bool pt_oidn_wanted(void);
++const char *pt_oidn(const Exposure *exp);
+ #pragma GCC visibility pop
+diff --git a/src/linux/trace/world.h b/src/linux/trace/world.h
+index a090196..ffef9e5 100644
+--- a/src/linux/trace/world.h
++++ b/src/linux/trace/world.h
+@@ -63,7 +63,9 @@ typedef struct {
+   Pose open,close;
+   Axes dual;
+   uint32_t mesh,mask;
+-  bool moves;
++  uint32_t cut; // film patch (mokum): the cut-out picture of this object, or 0
++  bool moves,veil; // veil: a shadow ray may go through it
++  const Axes *keys; // the nine poses of an SRT move, worked out once per frame
+   float area,pmf,cdf;
+ } Object;
+ typedef struct {
+@@ -74,6 +76,14 @@ static inline Hit miss(float t) { return (Hit){.t=t,.id=UINT32_MAX,.tri=UINT32_M
+ static inline bool found(Hit h) { return h.id!=UINT32_MAX; }
+ static inline Pose at_time(const Object *o,float t) {
+   if (!o->moves) return o->open;
++  if (o->keys) {
++    float u=sat(t)*8.f;
++    unsigned k=(unsigned)u;
++    if (k>7u) k=7u;
++    const Axes *m=o->keys+k;
++    float f=u-(float)k;
++    return (Pose){{mix(m[0].x,m[1].x,f),mix(m[0].y,m[1].y,f),mix(m[0].z,m[1].z,f)},mix(o->open.o,o->close.o,t)};
++  }
+   return o->m.close_origin.w==BS_MOTION_SRT ? interpolate_srt(o->open,o->close,t) : interpolate(o->open,o->close,t);
+ }
+ // [open][optional close][optional linear paint + source coordinates].
+@@ -91,6 +101,17 @@ static inline Box node_box(Node n) { return (Box){load3(n.x),load3(n.y)}; }
+ static inline Box include(Box b,V p) { return (Box){vmin(b.min,p),vmax(b.max,p)}; }
+ static inline Box empty_box(void) { return (Box){rgb(FLT_MAX),rgb(-FLT_MAX)}; }
+ 
++// Film patch (mokum): big tables on 2 MB pages; rays jump through them at random and 4 KB pages cost a page walk each time.
++#ifdef __linux__
++extern int madvise(void *,size_t,int);
++static inline void roomy(void *p,size_t n) {
++  uintptr_t a=((uintptr_t)p+(2u<<20)-1)&~(uintptr_t)((2u<<20)-1),b=((uintptr_t)p+n)&~(uintptr_t)((2u<<20)-1);
++  if (p && b>a) madvise((void *)a,b-a,14 /* MADV_HUGEPAGE */);
++}
++#else
++static inline void roomy(void *p,size_t n) { (void)p; (void)n; }
++#endif
++
+ typedef struct Maps Maps;
+ typedef struct Dome Dome;
+ typedef struct {
+@@ -98,6 +119,7 @@ typedef struct {
+   Maps *maps;
+   const float *c;
+   Object *objects;
++  Axes *keys;
+   Facet *cache;
+   // Emitter ids grow from the start of lights, mist ids from the end.
+   uint32_t count,*lights,light_count,mists;
+@@ -105,7 +127,7 @@ typedef struct {
+   V4 fog0,fog1;
+   float fog_sun_inscatter,fog_anisotropy;
+   Tree tree;
+-  bool panes,glass,dispersion,stellar,softboxes;
++  bool panes,glass,dispersion,stellar,softboxes,cutouts;
+   unsigned pilots;
+   const Object *orbit;
+   const Material *pilot;
+@@ -145,6 +167,7 @@ void pt_free_tree(Tree *tree);
+ bool pt_build(Tree *tree,const Box *boxes,uint32_t count);
+ bool pt_mesh(Mesh *mesh,const float *v,const uint32_t *indices);
+ Hit pt_hit(const World *w, Ray r,float time,uint32_t mask,float start,float end);
++bool pt_blocked(const World *w,Ray r,float time,float start,float end,bool *veil);
+ const char *pt_chart(const float *c,uint64_t nc,float *out,uint64_t n);
+ const char *pt_camera(const float *p);
+ const char *pt_prepare(Scene *scene,Input in,const Patch *patch,unsigned control);
+@@ -153,6 +176,7 @@ void pt_release(World *w);
+ const char *pt_maps(Maps **maps,const uint32_t *p,uint32_t n);
+ void pt_retain(Maps *maps);
+ const char *pt_bind(Maps *maps,const Material *m,bool current);
++void pt_warm(Maps *maps,const float *draws,unsigned stride,unsigned count);
+ V pt_tex(const Maps *maps,float binding,bool color,V2 uv,V2 dx,V2 dy);
+ V2 pt_tex_size(const Maps *maps,float binding,bool color);
+ float pt_tex_level(const Maps *maps,float binding,V2 uv,float lod);
+diff --git a/src/mac/bloom_mac.m b/src/mac/bloom_mac.m
+index b2892e2..fbc7ed8 100644
+--- a/src/mac/bloom_mac.m
++++ b/src/mac/bloom_mac.m
+@@ -6,7 +6,7 @@
+ 
+ #pragma GCC visibility push(hidden)
+ 
+-enum { BS_BLOOM_LEVELS = 7 };
++enum { BS_BLOOM_LEVELS = 10 }; // film patch (mokum): was 7
+ static id<MTLTexture> g_down[BS_BLOOM_LEVELS], g_up[BS_BLOOM_LEVELS - 1];
+ static id<MTLComputePipelineState> g_extract, g_reduce, g_expand;
+ 
+@@ -148,7 +148,10 @@ id<MTLTexture> bs_bloom_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+     if (!g_expand) return nil;
+ 
+     // Fade the deepest octave in continuously so a keyframed radius never pops.
+-    const float rgb_depth = fminf(log2f(fmaxf(2.0f, sigma)), BS_BLOOM_LEVELS - 1);
++    // Film patch (mokum): the widest engine octave ended in a visible rim round the sun. Three more
++    // octaves with a falling share give the glow a tail; the total stays the same.
++    const float wide = log2f(fmaxf(2.0f, sigma) / 48.0f) + 5.0f;
++    const float rgb_depth = fminf(wide + 3.0f, BS_BLOOM_LEVELS - 1);
+     const float hs = isfinite(hal_spread) ? fminf(fmaxf(hal_spread, 0.0f), 1.0f) : 0.0f;
+     const float hal_depth = hs > 0.0f
+         ? fminf(log2f(fmaxf(2.0f, sigma * (1.0f + 3.0f * hs))), BS_BLOOM_LEVELS - 1) : rgb_depth;
+@@ -178,7 +181,8 @@ id<MTLTexture> bs_bloom_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+     const float hmix = hs > 0.0f ? (0.94f + 0.035f * hs) : 0.94f;
+     while (n > 0) {
+         --n;
+-        const float rw = fminf(fmaxf(rgb_depth - n, 0.0f), 1.0f);
++        const float fall = fminf(fmaxf(n - wide + 1.0f, 0.0f), 1.0f);
++        const float rw = fminf(fmaxf(rgb_depth - n, 0.0f), 1.0f) * (1.0f - 0.366f * fall);
+         const float hw = hs > 0.0f ? fminf(fmaxf(hal_depth - n, 0.0f), 1.0f) : rw;
+         const float mix[4] = { rw, stretch, hw, hmix };
+         encode_step(ce, g_expand, tail, g_up[n], g_down[n], mix, 4u, MTLBarrierScopeTextures);
+diff --git a/src/mac/pathtrace_resolve_mac.m b/src/mac/pathtrace_resolve_mac.m
+index 20386d3..f455c82 100644
+--- a/src/mac/pathtrace_resolve_mac.m
++++ b/src/mac/pathtrace_resolve_mac.m
+@@ -165,7 +165,8 @@ static const char k_oidn_msl[] =
+     "                        uint2 p [[thread_position_in_grid]]) {\n"
+     "    if (p.x >= u.w || p.y >= u.h) return;\n"
+     "    uint idx = p.y * u.w + p.x;\n"
+-    "    float3 c = clamp(fin3(float3(inColor[idx].rgb)), 0.0f, 65000.0f);\n"
++    "    float3 raw = float3(inColor[idx].rgb);\n"
++    "    float3 c = clamp(select(fin3(raw), float3(65000.0f), raw > 60000.0f), 0.0f, 65000.0f);\n" // film patch (mokum): an overshoot is bright, not black
+     "    dst.write(half4(half3(c), half(inAlpha[idx])), p + uint2(u.ox, u.oy));\n"
+     "}\n";
+ 
+diff --git a/src/mac/shaders/pathtrace_light.metal.inc b/src/mac/shaders/pathtrace_light.metal.inc
+index 87bb790..38322ac 100644
+--- a/src/mac/shaders/pathtrace_light.metal.inc
++++ b/src/mac/shaders/pathtrace_light.metal.inc
+@@ -252,7 +252,8 @@ float3 visibility(World scene,device const Object *objects,device const MapBank
+                         tau*=hetero_transmittance(bank,*hm,o,time,p+start*d,d,max(0.f,hdist-start),skey);
+                     } else
+ #endif
+-                    if (any(o.medium.rgb>0)) tau*=exp(-o.medium.rgb*max(0.f,hdist-start));
++                    // Film patch (mokum): light through a splash comes from between the drops, hardly tinted.
++                    if (any(o.medium.rgb>0)) tau*=exp(-.1f*o.medium.rgb*max(0.f,hdist-start));
+                     else tau*=o.base.rgb;
+                 }
+             }
+@@ -693,11 +694,15 @@ float3 distant_disk(device const Object *objects, uint count, float3 dir, float
+         device const Object &sun=objects[j];
+         if (sun.finish.w!=6) continue;
+         float c=sun.cone.x;
+-        if (c>=1 || dot(dir,-sun.z.xyz)<c) continue;
+-        float oneMinusC=1-c;
+-        float omega=(2*pi)*oneMinusC;
+-        float balance=pdf>0 ? mis(pdf,sun.ny.w/omega) : 1.f;
+-        sky+=sun.emit.rgb*(balance/(pi*oneMinusC*(1+c)));
++        if (c>=1) continue;
++        // Film patch (mokum): seen by the camera or in a mirror the sun is twice as wide
++        // and a quarter as bright, or its peak does not fit the half float plate.
++        float proposal=sun.ny.w/((2*pi)*(1-c));
++        bool crisp=pdf<=0 || pdf>64*proposal;
++        float cap=(crisp ? 4.f : 1.f)*(1-c);
++        if (dot(dir,-sun.z.xyz)<1-cap) continue;
++        float balance=crisp ? 1.f : mis(pdf,proposal);
++        sky+=sun.emit.rgb*(balance/(pi*cap*(2-cap)));
+     }
+     return sky;
+ }
+diff --git a/src/mac/shaders/pathtrace_msl_transport.metal.inc b/src/mac/shaders/pathtrace_msl_transport.metal.inc
+index 76a7774..2b7a4c5 100644
+--- a/src/mac/shaders/pathtrace_msl_transport.metal.inc
++++ b/src/mac/shaders/pathtrace_msl_transport.metal.inc
+@@ -243,7 +243,7 @@ __attribute__((noinline)) Light path(World scene,TieTable order,device const Ver
+         if (hit.instance_id==~0u) {
+             float3 flux=terminal ? env_miss(env,cdf,cam,r.direction,last_pdf) : (!depth && primary && backdrop) ? sky
+                 : sky_radiance(cam,r.direction)+env_miss(env,cdf,cam,r.direction,last_pdf);
+-            if (has_lights) flux+=distant_disk(objects,uint(cam.limits.y),r.direction,last_pdf,uint(cam.tuning.w));
++            if (has_lights && !(last_pdf<=0 && spread>.16f)) flux+=distant_disk(objects,uint(cam.limits.y),r.direction,last_pdf,uint(cam.tuning.w));
+             if (depth && inside<0) flux*=transmittance(cam,r.origin,r.direction,cam.air.w,airKey);
+             if (write_sky && primary && !depth && mask==1u) eye.sky=weight*flux;
+             add_light(result,weight*flux,diffuse_part);
+diff --git a/src/mac/shaders/pathtrace_msl_transport_scatter.metal.inc b/src/mac/shaders/pathtrace_msl_transport_scatter.metal.inc
+index 59afb80..776376b 100644
+--- a/src/mac/shaders/pathtrace_msl_transport_scatter.metal.inc
++++ b/src/mac/shaders/pathtrace_msl_transport_scatter.metal.inc
+@@ -489,7 +489,7 @@
+                 weight*=water/prob;
+                 r=ray(origin,reflect(-v,surf.level),0.f,INFINITY);
+                 last_gloss=float3(1.f);
+-                last_pdf=0; last_dist=0;
++                last_pdf=0; last_dist=0; receiver=false; // a mirror: see below
+                 BS_PATH_CONTINUE;
+             }
+             weight*=(1-water)/(1-prob);
+@@ -498,6 +498,7 @@
+ 
+         spread=max(spread,.32f*rough);
+         if (filterGlossy>0.f) minAlpha=filter_glossy_alpha(minAlpha,rough,filterGlossy);
++        if (rough<.003f) receiver=false; // a mirror (a puddle): the lamp behind its glass is seen in it, no other estimator finds that path
+         float3 l=scatter(m,v,bs.xyz);
+         float3 refN=(m.coat>0 && bs.z<m.pc) ? m.coatFrame.n : n;
+         if (!is_fiber(m) && (dot(refN,l)<=0 || (m.through==0 && dot(m.facet,l)<=0)) && (m.through==0 || bs.z<m.ps+m.pc)) break;

@@ -1,0 +1,100 @@
+/// Look at a scene set from any camera: the location scout for the Mokum trailer.
+namespace bloodshot.mokum_scout
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv struct Rig {
+    sets: Vec<bloodshot.SceneSet3D>
+    panel: bloodshot.MeshId
+    sky: bloodshot.Map3D
+    eye: bloodshot.V3, aim: bloodshot.V3
+    fov: f32, focus: f32, lens: f32
+    sun_to: bloodshot.V3, sun: bloodshot.V3
+    spp: u32, exposure: f32, sky_gain: f32, bounces: u32, passes: u32
+}
+
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("scout", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let _ = sample.t_ns
+            let c = bloodshot.Camera3D { eye: r.eye, target: r.aim, fov_y_deg: r.fov, focus_distance: r.focus, lens_radius: r.lens }
+            stage.scene3d.begin(c, bloodshot.Trace3D {
+                spp: r.spp, bounces: r.bounces, denoise_passes: r.passes, exposure: r.exposure, sample_key: .Some(7u64)
+                hdri: bloodshot.Environment3D { image: r.sky, strength: r.sky_gain, linear_filter: true }
+            })
+            if r.sun.x > 0.0 { stage.scene3d.directional(r.panel, r.sun_to.mul(-1.0), 0.267, r.sun) }
+            for s in r.sets { stage.scene3d.place_set(s, 0xffffffffu32) }
+        }
+    }
+}
+
+priv struct Built { rig: Rig, geometry: bloodshot.Geometry3D }
+
+priv fn number(mut p: bloodshot.FilmParams, name: str, initial: f64) -> f32 fails { bloodshot.Error } {
+    p.float(bloodshot.FloatParam { name: name.clone(), domain: .Look, initial, min: -100000.0, max: 100000.0, help: name.clone() })?.to_f32()
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let files = params.text(bloodshot.TextParam { name: "sets", domain: .Look, initial: "", max_bytes: 4000, help: "set files, comma separated" })?
+        let ex = number(mut params, "ex", -340.0)?
+        let ey = number(mut params, "ey", 0.4)?
+        let ez = number(mut params, "ez", -514.0)?
+        let tx = number(mut params, "tx", -372.0)?
+        let ty = number(mut params, "ty", 3.0)?
+        let tz = number(mut params, "tz", -514.0)?
+        let fov = number(mut params, "fov", 40.0)?
+        let focus = number(mut params, "focus", 30.0)?
+        let lens = number(mut params, "lens", 0.0)?
+        let az = number(mut params, "sunaz", 255.2)?
+        let el = number(mut params, "sunel", 6.5)?
+        let gain = number(mut params, "sun", 1.0)?
+        let exposure = number(mut params, "exposure", 1.0)?
+        let sky_gain = number(mut params, "skygain", 1.0)?
+        let spp = number(mut params, "spp", 16.0)?
+        let bounces = number(mut params, "bounces", 5.0)?
+        let passes = number(mut params, "passes", 0.0)?
+        match params.finish()? {
+            .Some(opts) => {
+                let g = bloodshot.Geometry3D {}
+                let panel = g.add(bloodshot.Mesh3D.panel())
+                let a = az * std.f32.PI / 180.0
+                let e = el * std.f32.PI / 180.0
+                // Compass bearing to world: x east, z south.
+                let to = v(std.f32.sin(a) * std.f32.cos(e), std.f32.sin(e), -std.f32.cos(a) * std.f32.cos(e))
+                let opt = bloodshot.PhysicalSkyOptions { sun_dir: .Some(to), ..bloodshot.PhysicalSkyOptions.golden_hour() }
+                let sky = bloodshot.bake_physical_sky(1024u32, 512u32, opt).upload_env_hdr(mut g)?
+                let sets: Vec<bloodshot.SceneSet3D> = []
+                for f in std.text.split(files, ",") {
+                    if f.len() == 0 { continue }
+                    let path = f.clone()
+                    let data = try { std.sys.Fs.read(path)? } catch {
+                        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read $path"); return 1u8 }
+                    }
+                    sets.push(g.scene_set(data.view_of())?)
+                }
+                let rig = Rig {
+                    sets: move sets, panel, sky, eye: v(ex, ey, ez), aim: v(tx, ty, tz), fov, focus, lens
+                    sun_to: to, sun: v(7.0, 4.3, 2.1).mul(gain), spp: spp.to_u32(), exposure, sky_gain, bounces: bounces.to_u32(), passes: passes.to_u32()
+                }
+                let seq = bloodshot.Seq.new()
+                let _ = seq.beat("look")
+                seq.seek(bloodshot.ms(1000))
+                bloodshot.run_scene_cli(bloodshot.Scene<Rig> {
+                    title: "Mokum scout", duration_ns: bloodshot.ms(1000), rig: move rig, geometry: move g
+                    spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(24u32), ..bloodshot.CanvasSpec.hd1080p60() }
+                    tl: seq.compile_timeline()?, audio: []
+                }, opts)
+            }
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("scout: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 { provide { bloodshot.FilmHost } { run(std.os.args()) } }

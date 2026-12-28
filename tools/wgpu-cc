@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Explicit search paths for Blood versions that clear CPATH during native compilation.
+set -eu
+case " $* " in
+    *" -c "*) exec clang -I"$WGPU_HOME/include" "$@" ;;
+    *) exec clang -I"$WGPU_HOME/include" "$@" -L"$WGPU_HOME/lib" -Wl,-rpath,"$WGPU_HOME/lib" ;;
+esac

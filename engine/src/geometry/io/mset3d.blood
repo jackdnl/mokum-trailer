@@ -1,0 +1,216 @@
+/// MSET: one file with meshes, images, materials and placed instances, written
+/// by py/mset.py. A JSON head, then raw little-endian blobs in the layout of the
+/// geometry bank itself, so a set of a few gigabytes loads as a copy.
+/// 'MSET' u32 version, u64 head length, head, padding to 16, blob.
+namespace bloodshot
+
+@derive(Copy, std.Json)
+priv struct MsetSpan { o: u64 = 0, n: u64 = 0 }
+/// vc vertices of 8 floats at vo (x poses), ic indices at io; paint 8 floats each at po when pn > 0.
+@derive(Copy, std.Json)
+priv struct MsetMesh { vo: u64, vc: u64, io: u64, ic: u64, po: u64 = 0, pn: u64 = 0, poses: u64 = 1 }
+@derive(std.Json)
+priv struct MsetMat {
+    a: Vec<f32> = [], r: f32 = 0.6, m: f32 = 0.0
+    cc: f32 = 0.0, cr: f32 = 0.05, cior: f32 = 1.5, bior: f32 = 1.5
+    ior: f32 = 0.0, tr: f32 = 1.0, trr: f32 = 0.0, thin: f32 = 0.0, sa: Vec<f32> = [], ss: Vec<f32> = [], g: f32 = 0.0
+    e: Vec<f32> = [], dt: f32 = 0.0, uv: f32 = 1.0, ns: f32 = 1.0, cns: f32 = 1.0, aniso: f32 = 0.0, sw: f32 = 1.0
+    ta: u32 = 0u32, tn: u32 = 0u32, tr1: u32 = 0u32, tm: u32 = 0u32, te: u32 = 0u32, tal: u32 = 0u32, tcn: u32 = 0u32
+    twet: u32 = 0u32, tao: u32 = 0u32, tcr: u32 = 0u32, tmr: u32 = 0u32
+    wet: f32 = 0.0, acut: f32 = 0.0, fy: bool = false, cam: bool = true, sg: u32 = 0u32, clamp: bool = false
+    dr: f32 = 0.0, matte: u32 = 0u32
+}
+@derive(std.Json)
+priv struct MsetHead {
+    images: Vec<MsetSpan> = [], meshes: Vec<MsetMesh> = [], mats: Vec<MsetMat> = [], inst: MsetSpan = MsetSpan {}, frames: MsetSpan = MsetSpan {}
+}
+
+@derive(Copy)
+pub struct SetInstance3D { pub pose: Transform3D, pub mesh: MeshId, pub mat: u32, pub group: u32 }
+/// Meshes, finishes and placements of one set. `mats` may be tuned after loading.
+pub struct SceneSet3D {
+    pub mats: Vec<Material3D> = []
+    pub inst: Vec<SetInstance3D> = []
+    pub first_mesh: u32 = 0u32
+    pub first_map: u32 = 0u32
+    /// Clips only: per frame (first record, count), and 28 words per record.
+    pub frames: Vec<u32> = []
+    pub records: Vec<f32> = []
+    /// How much of the baked shutter is open: 1 all of it, 0.5 half as long a streak.
+    pub shut: f32 = 1.0
+}
+
+priv fn mset_floats(mut out: Vec<f32>, bytes: [u8], byte_off: u64, words: u64) {
+    if words == 0 { return }
+    out.reserve(words)
+    let chunk: [f32; 1024] = [0.0f32; 1024]
+    let done: u64 = 0
+    while done < words {
+        let take = std.num.min<u64>(1024, words - done)
+        let i: u64 = 0
+        let bulk = take - (take & 3u64)
+        while i < bulk {
+            std.simd.f32x4.load(bytes, byte_off + (done + i) * 4).store_slice(mut chunk, i)
+            i += 4
+        }
+        while i < take {
+            chunk[i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, byte_off + (done + i) * 4))
+            i += 1
+        }
+        let at = out.len()
+        std.buf.copy_from_slice<f32>(mut out.items, at, chunk, 0, take)
+        done += take
+    }
+}
+@inline
+priv fn mset_map(k: u32, shift: u32, wrap: Wrap3D) -> Map3D {
+    if k == 0u32 { Map3D {} } else { Map3D { index: k + shift, wrap_u: wrap, wrap_v: wrap } }
+}
+@inline
+priv fn mset_f(data: [u8], k: u64, j: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(data, k + 4 * j)) }
+priv fn mset_v3(a: [f32], d: V3) -> V3 { if a.len() >= 3 { v3(a[0], a[1], a[2]) } else { d } }
+
+pub fn Geometry3D.scene_set(mut g: Geometry3D, data: [u8]) -> SceneSet3D fails { Error } { g.clip_set(data, 1.0)? }
+/// A clip with a shorter shutter than it was baked with.
+pub fn Geometry3D.clip_set(mut g: Geometry3D, data: [u8], shut: f32) -> SceneSet3D fails { Error } {
+    if data.len() < 32 || data[0] != 77u8 || data[1] != 83u8 || data[2] != 69u8 || data[3] != 84u8 {
+        fail err(ErrorKind.Io, "mset: not a scene set")
+    }
+    let n = std.bytes.load_u32_le(data, 8).to_u64()
+    if n == 0 || 16 + n > data.len() { fail err(ErrorKind.Io, "mset: short head") }
+    let head = try { std.json.decode_bytes<MsetHead>(data[16..16 + n])? } catch {
+        std.json.Bad { at, .. } => fail err(ErrorKind.Io, "mset: invalid head at byte $at")
+    }
+    let base = (16 + n + 15) / 16 * 16
+    let size = data.len()
+    let set = SceneSet3D { first_mesh: (g.spans.len() / 4).to_u32(), first_map: g.map_count, shut }
+    for im in head.images {
+        if base + im.o + im.n > size { fail err(ErrorKind.Io, "mset: image outside file") }
+        let _ = g.encoded_image(data[base + im.o..base + im.o + im.n])?
+    }
+    let first = g.vertices.len()
+    if first % 8 != 0 { fail err(ErrorKind.Io, "mset: misaligned bank") }
+    let nv: u64 = 0
+    let ni: u64 = 0
+    for m in head.meshes { nv += (m.vc * m.poses + m.pn) * 8; ni += m.ic }
+    g.vertices.reserve(nv)
+    g.indices.reserve(ni)
+    for m in head.meshes {
+        let words = m.vc * m.poses * 8
+        if base + m.vo + words * 4 > size || base + m.io + m.ic * 4 > size || m.vc == 0 || m.ic == 0 || m.ic % 3 != 0 ||
+           m.poses < 1 || m.poses > 2 || (m.pn != 0 && m.pn != m.vc) || (m.pn != 0 && base + m.po + m.pn * 32 > size) {
+            fail err(ErrorKind.Io, "mset: mesh outside file")
+        }
+        let tag = m.vc.to_u32() | (if m.poses == 2 { SPAN_MOVING } else { 0u32 }) | (if m.pn != 0 { SPAN_PAINT } else { 0u32 })
+        g.spans.push((g.vertices.len() / 8).to_u32())
+        g.spans.push(tag)
+        g.spans.push(g.indices.len().to_u32())
+        g.spans.push(m.ic.to_u32())
+        let from = g.vertices.len()
+        mset_floats(mut g.vertices, data, base + m.vo, words)
+        if m.poses == 2 && shut != 1.0 {
+            let half = m.vc * 8
+            let i: u64 = from
+            while i < from + half {
+                let a = g.vertices[i]
+                g.vertices[i + half] = a + (g.vertices[i + half] - a) * shut
+                i += 1
+            }
+        }
+        if m.pn != 0 { mset_floats(mut g.vertices, data, base + m.po, m.pn * 8) }
+        append_u32_le_at(mut g.indices, data, base + m.io, m.ic)
+    }
+    let shift = set.first_map
+    for q in head.mats {
+        let wrap: Wrap3D = if q.clamp { .Clamp } else { .Repeat }
+        set.mats.push(Material3D {
+            albedo: mset_v3(q.a.view_of(), v3(0.5, 0.5, 0.5)), roughness: q.r, metallic: q.m
+            clearcoat: q.cc, coat_roughness: q.cr, coat_ior: q.cior, base_ior: q.bior
+            ior: q.ior, transmission: q.tr, transmission_roughness: q.trr, thin_thickness: q.thin
+            sigma_a: mset_v3(q.sa.view_of(), v3(0.0, 0.0, 0.0)), sigma_s: mset_v3(q.ss.view_of(), v3(0.0, 0.0, 0.0)), phase_g: q.g
+            emission: mset_v3(q.e.view_of(), v3(0.0, 0.0, 0.0)), diffuse_transmission: q.dt
+            uv_scale: q.uv, normal_strength: q.ns, coat_normal_strength: q.cns, anisotropy: q.aniso, specular_weight: q.sw
+            albedo_map: mset_map(q.ta, shift, wrap), normal_map: mset_map(q.tn, shift, wrap), roughness_map: mset_map(q.tr1, shift, wrap), metallic_map: mset_map(q.tm, shift, wrap)
+            emissive_map: mset_map(q.te, shift, wrap), alpha_map: mset_map(q.tal, shift, wrap), coat_normal_map: mset_map(q.tcn, shift, wrap), wetness_map: mset_map(q.twet, shift, wrap)
+            ao_map: mset_map(q.tao, shift, wrap), coat_roughness_map: mset_map(q.tcr, shift, wrap), metallic_roughness_map: mset_map(q.tmr, shift, wrap)
+            wetness: q.wet, alpha_cutoff: q.acut, flip_normal_y: q.fy, camera_visible: q.cam, shadow_group: q.sg.to_u8()
+            diffuse_roughness: q.dr, matte_group: q.matte.to_u8()
+        })
+    }
+    let at = base + head.inst.o
+    if at + head.inst.n * 64 > size { fail err(ErrorKind.Io, "mset: instances outside file") }
+    set.inst.reserve(head.inst.n)
+    for i in 0..head.inst.n {
+        let k = at + i * 64
+        let mesh = std.bytes.load_u32_le(data, k + 48)
+        let mat = std.bytes.load_u32_le(data, k + 52)
+        if mesh.to_u64() >= head.meshes.len() || mat.to_u64() >= head.mats.len() { fail err(ErrorKind.Io, "mset: bad instance") }
+        set.inst.push(SetInstance3D {
+            pose: Transform3D { x: v3(mset_f(data, k, 0), mset_f(data, k, 1), mset_f(data, k, 2)), y: v3(mset_f(data, k, 3), mset_f(data, k, 4), mset_f(data, k, 5)), z: v3(mset_f(data, k, 6), mset_f(data, k, 7), mset_f(data, k, 8)), origin: v3(mset_f(data, k, 9), mset_f(data, k, 10), mset_f(data, k, 11)) }
+            mesh: MeshId { index: mesh + set.first_mesh }, mat, group: std.bytes.load_u32_le(data, k + 56)
+        })
+    }
+    if head.frames.n != 0 {
+        let t = base + head.frames.o
+        if t + head.frames.n * 8 > size { fail err(ErrorKind.Io, "mset: frame table outside file") }
+        let total: u64 = 0
+        for i in 0..(head.frames.n * 2) { set.frames.push(std.bytes.load_u32_le(data, t + i * 4)) }
+        for i in 0..head.frames.n { total += set.frames[2 * i + 1].to_u64() }
+        if t + head.frames.n * 8 + total * 112 > size { fail err(ErrorKind.Io, "mset: frame records outside file") }
+        mset_floats(mut set.records, data, t + head.frames.n * 8, total * 28)
+    }
+    set
+}
+
+/// Draw every instance whose group shares a bit with `mask`.
+pub fn Scene3D.place_set(mut s: Scene3D, set: SceneSet3D, mask: u32) {
+    for q in set.inst {
+        if (q.group & mask) != 0u32 { s.instance(q.mesh, q.pose, set.mats[q.mat.to_u64()]) }
+    }
+}
+
+@inline
+priv fn clip_v(r: [f32], k: u64) -> V3 { v3(r[k], r[k + 1], r[k + 2]) }
+priv fn clip_pose(r: [f32], k: u64) -> Transform3D { Transform3D { x: clip_v(r, k), y: clip_v(r, k + 3), z: clip_v(r, k + 6), origin: clip_v(r, k + 9) } }
+/// The pose a part of the way from open to close; turns keep their size.
+priv fn part_way(a: Transform3D, b: Transform3D, k: f32, turning: bool) -> Transform3D {
+    if k == 1.0 { return b }
+    let x = a.x.lerp(b.x, k)
+    let y = a.y.lerp(b.y, k)
+    let z = a.z.lerp(b.z, k)
+    let origin = a.origin.lerp(b.origin, k)
+    if !turning { return Transform3D { x, y, z, origin } }
+    let ux = x.mul(1.0 / std.num.max<f32>(x.length(), 1e-12))
+    let y1 = y.sub(ux.mul(y.dot(ux)))
+    let uy = y1.mul(1.0 / std.num.max<f32>(y1.length(), 1e-12))
+    let z1 = z.sub(ux.mul(z.dot(ux))).sub(uy.mul(z.dot(uy)))
+    let uz = z1.mul(1.0 / std.num.max<f32>(z1.length(), 1e-12))
+    Transform3D { x: ux.mul(a.x.length()), y: uy.mul(a.y.length()), z: uz.mul(a.z.length()), origin }
+}
+/// Draw frame `f` of a clip. A record is mesh, finish, kind, group, pose at shutter
+/// open and pose at shutter close. Kind 0 still, 1 affine, 3 turning; 8 is a lamp whose
+/// columns hold radiance, (size, inner, outer degrees), direction and place; 9 a pocket of mist.
+pub fn Scene3D.place_clip(mut s: Scene3D, set: SceneSet3D, f: u64, panel: MeshId, mask: u32) {
+    if 2 * f + 1 >= set.frames.len() { return }
+    let first = set.frames[2 * f].to_u64()
+    let r = set.records.view_of()
+    for i in first..(first + set.frames[2 * f + 1].to_u64()) {
+        let k = i * 28
+        let kind = std.f32.to_bits(r[k + 2])
+        if (std.f32.to_bits(r[k + 3]) & mask) == 0u32 { continue }
+        let a = clip_pose(r, k + 4)
+        if kind == 8u32 {
+            s.project(panel, Spot3D { center: a.origin, aim: a.origin.add(a.z), radiance: a.x, width: a.y.x, height: a.y.x, inner_deg: a.y.y, outer_deg: a.y.z, scatter: 1.0 - r[k + 16] })
+            continue
+        }
+        if kind == 9u32 {
+            // a pocket of spray or silt: radii, extinction, colour of a thick column, place; then travel, (roll, folds, seed)
+            let q = clip_pose(r, k + 16)
+            s.mist(panel, Transform3D { x: v3(a.x.x, 0.0, 0.0), y: v3(0.0, a.x.y, 0.0), z: v3(0.0, 0.0, a.x.z), origin: a.origin }, Mist3D { extinction: a.y, source: a.z, travel: q.x.mul(set.shut), roll: q.y.x, folds: q.y.y, seed: std.f32.to_i32(q.y.z).to_u64() })
+            continue
+        }
+        let mesh = MeshId { index: std.f32.to_bits(r[k]) + set.first_mesh }
+        let mat = set.mats[std.f32.to_bits(r[k + 1]).to_u64()]
+        if kind == 0u32 { s.instance(mesh, a, mat) } else if kind == 3u32 { s.moving_instance_trs(mesh, a, part_way(a, clip_pose(r, k + 16), set.shut, true), mat) } else { s.moving_instance(mesh, a, part_way(a, clip_pose(r, k + 16), set.shut, false), mat) }
+    }
+}

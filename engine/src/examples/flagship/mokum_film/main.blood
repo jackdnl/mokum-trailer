@@ -1,0 +1,127 @@
+/// Mokum: a car, a heron and a canal. Plays one take at a time: the sets, the
+/// light and the camera come from a take file, everything that moves from clips
+/// baked by the simulations. See NOTES.md in the film folder.
+namespace bloodshot.mokum_film
+
+@derive(std.Json) priv struct SetIn { f: str, mask: u32 = 0xffffffffu32 }
+/// A clip covers take frames a until b (its own frames 0 until b - a). shut shortens its baked shutter.
+@derive(std.Json) priv struct ClipIn { f: str, a: u32 = 0u32, b: u32 = 1u32, mask: u32 = 0xffffffffu32, shut: f32 = 1.0 }
+@derive(std.Json) priv struct TakeIn {
+    n: u32 = 1u32, sets: Vec<SetIn> = [], clips: Vec<ClipIn> = []
+    dome: str = "", gain: f32 = 1.0, turn: f32 = 0.0, sun_to: Vec<f32> = [], sun: Vec<f32> = [], sun_r: f32 = 0.267
+    /// air: sigma_s sigma_a g steps distance variation frequency (box centre, half size); fog: density falloff base start cap rgb sun aniso
+    /// 14 numbers per shutter end: eye, aim, fov, focus, lens radius, roll, exposure, spare
+    cam: Vec<f32> = []
+    air: Vec<f32> = [], fog: Vec<f32> = []
+    contrast: f32 = 1.0, bloom: f32 = 0.06, bloom_at: f32 = 1.0, bloom_r: f32 = 26.0, halo: f32 = 0.0, star: f32 = 0.0, vignette: f32 = 0.18
+    spp: u32 = 96u32, bounces: u32 = 6u32, passes: u32 = 0u32, firefly: f32 = 6.0, glossy: f32 = 1.0, blades: u32 = 7u32, candidates: u32 = 0u32, neighbours: u32 = 4u32
+}
+priv struct Clip { set: bloodshot.SceneSet3D, a: u64, b: u64, mask: u32 }
+priv struct Set { set: bloodshot.SceneSet3D, mask: u32 }
+
+priv fn v(a: [f32], k: u64) -> bloodshot.V3 { bloodshot.v3(a[k], a[k + 1], a[k + 2]) }
+
+priv struct Rig {
+    take: TakeIn, sets: Vec<Set>, clips: Vec<Clip>, panel: bloodshot.MeshId, sky: bloodshot.Map3D
+    spp: u32, bounces: u32, passes: u32, exposure: f32, still: bool, light_only: u32
+}
+
+priv fn lens(r: Rig, at: u64) -> bloodshot.Camera3D {
+    let c = r.take.cam.view_of()
+    let k = at * 14
+    bloodshot.Camera3D { eye: v(c, k), target: v(c, k + 3), fov_y_deg: c[k + 6], focus_distance: c[k + 7], lens_radius: c[k + 8], roll_deg: c[k + 9], blades: r.take.blades }
+}
+
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v_: ui.View<bloodshot.PreviewMsg>) {
+        v_.stack("mokum", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let last = r.take.cam.len() / 28 - 1
+            let f = std.num.min<u64>((sample.t_ns * 24u64 + 500000000u64) / 1000000000u64, last)
+            let open = lens(r, 2 * f)
+            let shut = if r.still { open } else { lens(r, 2 * f + 1) }
+            let q = bloodshot.Trace3D {
+                spp: r.spp, bounces: r.bounces, denoise_passes: r.passes, sample_key: .Some(f * 7919u64 + 13u64)
+                exposure: r.take.cam[28 * f + 10] * r.exposure, firefly_limit: r.take.firefly, filter_glossy: r.take.glossy, candidates: r.take.candidates, neighbours: r.take.neighbours
+                hdri: bloodshot.Environment3D { image: r.sky, strength: r.take.gain, rotation: r.take.turn, linear_filter: true }
+            }
+            if r.take.air.len() >= 7 {
+                let a = r.take.air.view_of()
+                q.air = bloodshot.Air3D { sigma_s: a[0], sigma_a: a[1], g: a[2], steps: a[3].to_u32(), distance: a[4], variation: a[5], frequency: a[6], time_s: f.to_f32() / 24.0 }
+                if a.len() >= 13 { q.air.bounds = .Some(bloodshot.AirBox3D { center: v(a, 7), half_size: v(a, 10) }) }
+            }
+            if r.take.fog.len() >= 10 {
+                let a = r.take.fog.view_of()
+                q.fog = bloodshot.Fog { density: a[0], height_falloff: a[1], base_y: a[2], start_m: a[3], max_opacity: a[4], color: v(a, 5), sun_inscatter: a[8], anisotropy: a[9] }
+            }
+            stage.scene3d.begin_shutter(open, shut, q)
+            if r.take.sun.len() >= 3 { stage.scene3d.directional(r.panel, v(r.take.sun_to.view_of(), 0).mul(-1.0), r.take.sun_r, v(r.take.sun.view_of(), 0)) }
+            for s in r.sets { stage.scene3d.place_set(s.set, s.mask) }
+            for c in r.clips { if f >= c.a && f < c.b { stage.scene3d.place_clip(c.set, f - c.a, r.panel, c.mask) } }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: r.take.contrast, bloom_threshold: r.take.bloom_at, bloom_intensity: r.take.bloom, bloom_radius_px: r.take.bloom_r
+                halation_intensity: r.take.halo, star_intensity: r.take.star, vignette: r.take.vignette, pyramid_bloom: true
+            })
+        }
+    }
+}
+
+priv fn number(mut p: bloodshot.FilmParams, name: str, initial: f64) -> f32 fails { bloodshot.Error } {
+    p.float(bloodshot.FloatParam { name: name.clone(), domain: .Look, initial, min: -100000.0, max: 100000.0, help: name.clone() })?.to_f32()
+}
+priv fn load(path: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    try { std.sys.Fs.read(path.clone())? } catch { std.sys.IoError { .. } => { fail bloodshot.Error { kind: bloodshot.ErrorKind.Io, detail: "cannot read $path" } } }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let file = params.text(bloodshot.TextParam { name: "take", domain: .Look, initial: "", max_bytes: 400, help: "take file" })?
+        let first = number(mut params, "first", 0.0)?.to_u32()
+        let until = number(mut params, "until", 100000.0)?.to_u32()
+        let spp = number(mut params, "spp", 0.0)?.to_u32()
+        let bounces = number(mut params, "bounces", 0.0)?.to_u32()
+        let passes = number(mut params, "passes", 0.0)?.to_u32()
+        let exposure = number(mut params, "exposure", 1.0)?
+        let still = number(mut params, "still", 0.0)? > 0.5
+        match params.finish()? {
+            .Some(opts) => {
+                let text = load(file)?
+                let take = try { std.json.decode_bytes<TakeIn>(text.view_of())? } catch {
+                    std.json.Bad { at, .. } => { std.sys.Stdio.eprintln("take: bad json at byte $at"); return 1u8 }
+                }
+                let g = bloodshot.Geometry3D {}
+                let panel = g.add(bloodshot.Mesh3D.panel())
+                let sky = if take.dome.len() > 0 { g.hdr(load(take.dome)?.view_of())? } else { bloodshot.Map3D {} }
+                let sets: Vec<Set> = []
+                for s in take.sets { sets.push(Set { set: g.scene_set(load(s.f)?.view_of())?, mask: s.mask }) }
+                let clips: Vec<Clip> = []
+                for c in take.clips {
+                    if c.b <= first || c.a >= until { continue }
+                    clips.push(Clip { set: g.clip_set(load(c.f)?.view_of(), c.shut)?, a: c.a.to_u64(), b: c.b.to_u64(), mask: c.mask })
+                }
+                let ns = (take.n.to_u64() * 1000000000u64 + 23u64) / 24u64
+                let rig = Rig {
+                    spp: if spp > 0u32 { spp } else { take.spp }, bounces: if bounces > 0u32 { bounces } else { take.bounces }
+                    passes: if passes > 0u32 { passes } else { take.passes }, exposure, still, light_only: 0u32
+                    take: move take, sets: move sets, clips: move clips, panel, sky
+                }
+                let seq = bloodshot.Seq.new()
+                let _ = seq.beat("take")
+                seq.seek(ns)
+                bloodshot.run_scene_cli(bloodshot.Scene<Rig> {
+                    title: "Mokum", duration_ns: ns, rig: move rig, geometry: move g
+                    spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(24u32), ..bloodshot.CanvasSpec.hd1080p60() }
+                    tl: seq.compile_timeline()?, audio: []
+                }, opts)
+            }
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("mokum: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 { provide { bloodshot.FilmHost } { run(std.os.args()) } }

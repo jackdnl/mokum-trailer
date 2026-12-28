@@ -1,0 +1,57 @@
+/// Dents a car shell with the engine's own CrumpleCage. Hits come from the crash
+/// track (py/deuk.py), the shell comes in as raw vertices and goes out per moment.
+/// Usage: mokum_deuk plan.json shell.bin out.bin
+namespace bloodshot.mokum_deuk
+
+@derive(std.Json) priv struct ZoneIn { lo: Vec<f32>, hi: Vec<f32>, s: f32 = 1.0, y: f32 = 400.0, m: f32 = 1.0, b: f32 = 0.45 }
+@derive(std.Json) priv struct HitIn { t: f32, p: Vec<f32>, d: Vec<f32>, j: f32, r: f32 = 0.65, slip: f32 = 0.0, ease: f32 = 0.012 }
+@derive(std.Json) priv struct PlanIn {
+    lo: Vec<f32>, hi: Vec<f32>, nx: u32, ny: u32, nz: u32, y: f32 = 400.0, s: f32 = 1.0, hard: f32 = 1.4, b: f32 = 0.45, max: f32 = 0.65, seed: u32 = 7u32
+    zones: Vec<ZoneIn> = [], hits: Vec<HitIn> = [], times: Vec<f32>, amp: f32 = 0.024, freq: f32 = 6.5, flare: f32 = 0.0, shared: bool = false
+}
+priv fn v3_of(a: [f32]) -> bloodshot.V3 { bloodshot.v3(a[0], a[1], a[2]) }
+priv fn put(mut out: Vec<u8>, x: f32) { out.push_u32_le(std.f32.to_bits(x)) }
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 3 { std.sys.Stdio.eprintln("usage: mokum_deuk plan.json shell.bin out.bin"); return 2u8 }
+    let text = try { std.sys.Fs.read(args[0].clone())? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the plan"); return 1u8 } }
+    let q = try { std.json.decode_bytes<PlanIn>(text.view_of())? } catch { std.json.Bad { at, .. } => { std.sys.Stdio.eprintln("bad plan at byte $at"); return 1u8 } }
+    let raw = try { std.sys.Fs.read(args[1].clone())? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read the shell"); return 1u8 } }
+    let bytes = raw.view_of()
+    let n = bytes.len() / 24
+    let rest = bloodshot.Mesh3D {}
+    for i in 0..n {
+        let k = i * 24
+        rest.positions.push(bloodshot.v3(std.f32.from_bits(std.bytes.load_u32_le(bytes, k)), std.f32.from_bits(std.bytes.load_u32_le(bytes, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(bytes, k + 8))))
+        rest.normals.push(bloodshot.v3(std.f32.from_bits(std.bytes.load_u32_le(bytes, k + 12)), std.f32.from_bits(std.bytes.load_u32_le(bytes, k + 16)), std.f32.from_bits(std.bytes.load_u32_le(bytes, k + 20))))
+    }
+    let cage = bloodshot.CrumpleCage.new(bloodshot.CrumpleConfig {
+        min: v3_of(q.lo.view_of()), max: v3_of(q.hi.view_of()), nx: q.nx, ny: q.ny, nz: q.nz
+        default_yield: q.y, default_stiffness: q.s, hardening: q.hard, buckle_ratio: q.b, max_crush: q.max, seed: q.seed
+    })
+    for z in q.zones { cage.set_zone(bloodshot.CrumpleZone { min: v3_of(z.lo.view_of()), max: v3_of(z.hi.view_of()), stiffness: z.s, yield_impulse: z.y, mass: z.m, buckle: z.b }) }
+    cage.record_keyframe(0.0)
+    let last: f32 = 0.0
+    for h in q.hits {
+        if h.t > last + 0.002 { cage.record_keyframe(h.t); last = h.t }
+        let _ = cage.apply_impact(bloodshot.ImpactSpec { local_point: v3_of(h.p.view_of()), local_dir: v3_of(h.d.view_of()), impulse: h.j, radius: h.r, slip_speed: h.slip, surface: .Steel })
+        let t = std.num.max<f32>(h.t + h.ease, last + 0.0005)
+        cage.record_keyframe(t)
+        last = t
+    }
+    let out: Vec<u8> = []
+    for t in q.times {
+        let snap = cage.sample(t)
+        let d = cage.deform_mesh(snap, rest, bloodshot.DeformOptions { fold_amp: q.amp, fold_freq: q.freq, seam_flare: q.flare, shared_fold: q.shared })
+        for i in 0..n {
+            let p = d.mesh.positions[i]
+            put(mut out, p.x); put(mut out, p.y); put(mut out, p.z)
+            put(mut out, d.damage[i].strain); put(mut out, d.damage[i].crease); put(mut out, d.damage[i].scrape)
+        }
+    }
+    try { std.sys.Fs.write(args[2].clone(), out)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot write"); return 1u8 } }
+    std.sys.Stdio.eprintln("shell $n vertices, ${q.times.len()} moments, ${q.hits.len()} hits")
+    0u8
+}
+
+pub fn main() -> u8 { provide { bloodshot.FilmHost } { run(std.os.args()) } }
